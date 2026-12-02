@@ -241,7 +241,24 @@
   "entity": {
     "binary_sensor": {
       "onvif_connection": {
-        "name": "ONVIF connection"
+        "name": "ONVIF connection",
+        "state_attributes": {
+          "advertised_topics": {
+            "name": "Advertised ONVIF topics"
+          },
+          "fixed_topic_set": {
+            "name": "Fixed topic set"
+          },
+          "event_properties_error": {
+            "name": "Event properties error"
+          },
+          "event_capabilities": {
+            "name": "ONVIF event capabilities"
+          },
+          "onvif_device_info": {
+            "name": "ONVIF device information"
+          }
+        }
       }
     },
     "light": {

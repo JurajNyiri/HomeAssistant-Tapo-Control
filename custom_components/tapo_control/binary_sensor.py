@@ -1,4 +1,5 @@
 import asyncio
+import re
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.components.ffmpeg import DATA_FFMPEG
@@ -342,11 +343,15 @@ class TapoNoiseBinarySensor(TapoBinarySensorEntity):
 
 @callback
 def async_setup_motion_sensors(hass, config_entry, entry, async_add_entities):
-    """Restore known sensors and add new ones as Core parses their events."""
+    """Restore known sensors and add advertised or observed detections."""
     signal = SIGNAL_ONVIF_EVENTS.format(config_entry.entry_id)
     registry = er.async_get(hass)
     prefix = f"{config_entry.unique_id}_"
     added_uids = set()
+    bound_uids = set()
+    advertised = {}
+    checked_fields = set()
+    registered_sensors = []
     restored = []
     for registered in er.async_entries_for_config_entry(
         registry, config_entry.entry_id
@@ -357,10 +362,16 @@ def async_setup_motion_sensors(hass, config_entry, entry, async_add_entities):
             or not registered.unique_id.startswith(prefix)
         ):
             continue
-        added_uids.add(registered.unique_id)
-        restored.append(
-            TapoMotionSensor(registered.unique_id, entry, signal, registered=registered)
+        registered_sensors.append(registered)
+        sensor = TapoMotionSensor(
+            registered.unique_id, entry, signal, registered=registered
         )
+        added_uids.add(registered.unique_id)
+        if sensor.advertised:
+            advertised[sensor.topic_field] = sensor
+            if sensor.event_uid:
+                bound_uids.add(sensor.event_uid)
+        restored.append(sensor)
     if restored:
         async_add_entities(restored)
 
@@ -369,12 +380,42 @@ def async_setup_motion_sensors(hass, config_entry, entry, async_add_entities):
         if not (events := entry["events"]):
             return
         new_entities = []
+        for field_key, template in events.advertised_fields.items():
+            if field_key in checked_fields:
+                continue
+            checked_fields.add(field_key)
+            if field_key in advertised or any(
+                _registered_onvif_field(registered, prefix, field_key, template.name)
+                or events.event_fields.get(registered.unique_id) == field_key
+                for registered in registered_sensors
+            ):
+                continue
+            sensor = TapoMotionSensor(
+                template.uid,
+                entry,
+                signal,
+                event=template,
+                topic_field=field_key,
+                advertised=True,
+            )
+            advertised[field_key] = sensor
+            added_uids.add(template.uid)
+            new_entities.append(sensor)
+
         for event in events.get_platform("binary_sensor"):
-            if event.uid not in added_uids:
-                added_uids.add(event.uid)
-                new_entities.append(
-                    TapoMotionSensor(event.uid, entry, signal, event=event)
+            if event.uid in added_uids or event.uid in bound_uids:
+                continue
+            field_key = events.event_fields.get(event.uid)
+            if (sensor := advertised.get(field_key)) and sensor.event_uid is None:
+                sensor.async_bind_event(registry, event.uid)
+                bound_uids.add(event.uid)
+                continue
+            added_uids.add(event.uid)
+            new_entities.append(
+                TapoMotionSensor(
+                    event.uid, entry, signal, event=event, topic_field=field_key
                 )
+            )
         if new_entities:
             async_add_entities(new_entities)
 
@@ -384,17 +425,49 @@ def async_setup_motion_sensors(hass, config_entry, entry, async_add_entities):
     async_check_entities()
 
 
+def _registered_onvif_field(registered, prefix, field_key, name):
+    """Recognize sensors created before the camera's advertised fields were stored."""
+    topic, field = field_key
+    capabilities = registered.capabilities or {}
+    if "onvif_topic" in capabilities:
+        return (
+            capabilities["onvif_topic"],
+            capabilities.get("onvif_field"),
+        ) == field_key
+
+    uid = registered.unique_id.removeprefix(prefix)
+    same_topic = re.match(rf"{re.escape(topic)}[/.]*_", uid)
+    if same_topic and uid.endswith(f"_{field}"):
+        return True
+    if same_topic or uid.startswith("onvif_"):
+        original_name = registered.original_name or ""
+        return original_name == name or original_name.endswith(f" {name}")
+    return False
+
+
 class TapoMotionSensor(BinarySensorEntity):
     """A binary sensor backed by the latest ONVIF state."""
 
     _attr_should_poll = False
+    _attr_capability_attributes = None
 
-    def __init__(self, uid, entry, signal, *, event=None, registered=None):
+    def __init__(
+        self,
+        uid,
+        entry,
+        signal,
+        *,
+        event=None,
+        registered=None,
+        topic_field=None,
+        advertised=False,
+    ):
         self._attr_unique_id = uid
         self._entry = entry
         self._signal = signal
         self._attr_device_info = build_device_info(entry["camData"]["basic_info"])
         if registered is not None:
+            self._attr_capability_attributes = registered.capabilities
             self._attr_name = registered.original_name
             self._attr_device_class = try_parse_enum(
                 BinarySensorDeviceClass, registered.original_device_class
@@ -407,17 +480,51 @@ class TapoMotionSensor(BinarySensorEntity):
             )
             self._attr_entity_category = event.entity_category
             self._attr_entity_registry_enabled_default = event.entity_enabled
+            if topic_field:
+                self._attr_capability_attributes = {
+                    "onvif_topic": topic_field[0],
+                    "onvif_field": topic_field[1],
+                    "onvif_advertised": advertised,
+                }
+
+        capabilities = self._attr_capability_attributes or {}
+        self.advertised = capabilities.get("onvif_advertised", False)
+        self.topic_field = (
+            capabilities.get("onvif_topic"),
+            capabilities.get("onvif_field"),
+        )
+        self.event_uid = capabilities.get("onvif_event_uid") if self.advertised else uid
+
+    @callback
+    def async_bind_event(self, registry, uid):
+        """Keep the advertised entity ID and remember which source supplies its state."""
+        self.event_uid = uid
+        self._attr_capability_attributes = {
+            **self._attr_capability_attributes,
+            "onvif_event_uid": uid,
+        }
+        if entity_id := registry.async_get_entity_id(
+            "binary_sensor", DOMAIN, self._attr_unique_id
+        ):
+            registry.async_update_entity(
+                entity_id, capabilities=self._attr_capability_attributes
+            )
 
     @property
     def available(self) -> bool:
         """Wait for a state from the active ONVIF subscription."""
-        return self.is_on is not None
+        if self.is_on is not None:
+            return True
+        events = self._entry["events"]
+        return bool(self.advertised and events and events.connection_state is not False)
 
     @property
     def is_on(self) -> bool | None:
-        if (events := self._entry["events"]) and (
-            event := events.get_uid(self._attr_unique_id)
-        ) is not None:
+        if (
+            self.event_uid
+            and (events := self._entry["events"])
+            and (event := events.get_uid(self.event_uid)) is not None
+        ):
             return event.value
         return None
 
@@ -463,10 +570,17 @@ class TapoOnvifConnectionSensor(BinarySensorEntity):
             "pullpoint_state": pullpoint,
             "webhook_state": webhook,
             "last_response": (
-                events.last_response.isoformat() if events and events.last_response else None
+                events.last_response.isoformat()
+                if events and events.last_response
+                else None
             ),
             "last_notification": events.last_notification if events else None,
             "last_error": error,
+            "advertised_topics": events.advertised_topics if events else None,
+            "fixed_topic_set": events.fixed_topic_set if events else None,
+            "event_properties_error": events.event_properties_error if events else None,
+            "event_capabilities": self._entry.get("onvifEventCapabilities"),
+            "onvif_device_info": self._entry.get("onvifDeviceInfo"),
         }
 
     async def async_added_to_hass(self):

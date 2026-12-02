@@ -1523,6 +1523,15 @@ async def initOnvifEvents(hass, config_entry, entry_data):
         entry_data["eventsDevice"] = device
         entry_data["onvifManagement"] = device_mgmt
         entry_data["onvifError"] = None
+        entry_data["onvifDeviceInfo"] = {
+            label: value
+            for label, field in (
+                ("manufacturer", "Manufacturer"),
+                ("model", "Model"),
+                ("firmware_version", "FirmwareVersion"),
+            )
+            if field in device_info and (value := device_info[field])
+        }
     except Exception as e:
         LOGGER.error(
             "[initOnvifEvents] Initiating ONVIF connection to %s:2020 failed: %s",
@@ -2899,6 +2908,8 @@ async def _async_setup_onvif(hass, entry, entry_data, motion_sensor):
         events = TapoEventManager(hass, device, entry, entry_data["name"])
         device.pullpoint_result = events.async_pullpoint_result
         entry_data["events"] = events
+        await events.async_discover_event_properties()
+        async_dispatcher_send(hass, SIGNAL_ONVIF_EVENTS.format(entry.entry_id))
     entry_data["eventsSetup"] = await setupEvents(hass, entry, entry_data)
 
 
@@ -2939,7 +2950,13 @@ async def setupEvents(hass, config_entry, entry_data):
     error = "subscription_unavailable"
     try:
         capabilities = await entry_data["eventsDevice"].get_capabilities() or {}
-        pullpoint_support = (capabilities.get("Events") or {}).get("WSPullPointSupport")
+        event_capabilities = capabilities.get("Events") or {}
+        entry_data["onvifEventCapabilities"] = {
+            key: value
+            for key, value in event_capabilities.items()
+            if isinstance(value, bool)
+        }
+        pullpoint_support = event_capabilities.get("WSPullPointSupport")
         use_pullpoint = pullpoint_support is not False
         LOGGER.debug(
             "Starting ONVIF events for %s: pullpoint=%s, webhooks=%s.",

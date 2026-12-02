@@ -1,12 +1,14 @@
 """Tapo automation events from Home Assistant's ONVIF subscriptions."""
 
+import asyncio
 from copy import deepcopy
 from datetime import datetime, timedelta
 from hashlib import sha256
 import json
 import re
+from types import SimpleNamespace
 
-from aiohttp import ClientConnectorError, ClientError
+from aiohttp import ClientConnectorError, ClientError, ServerDisconnectedError
 from homeassistant.components.onvif.event_manager import EventManager
 from homeassistant.components.onvif.models import (
     Event,
@@ -25,6 +27,8 @@ from zeep.exceptions import Fault, TransportError, XMLParseError
 from .const import EVENT_ONVIF, LOGGER
 
 _PULLPOINT_XADDR = "http://www.onvif.org/ver10/events/wsdl/PullPointSubscription"
+_TOPIC_MARKER = "{http://docs.oasis-open.org/wsn/t-1}topic"
+_STANDARD_TOPICS = "{http://www.onvif.org/ver10/topics}"
 
 
 class TapoOnvifCamera(ONVIFCamera):
@@ -68,6 +72,9 @@ class TapoOnvifCamera(ONVIFCamera):
         async def async_pull_messages(params):
             try:
                 response = await pull_messages(params)
+            except ServerDisconnectedError:
+                # Some cameras close idle long polls. Core retries these normally.
+                raise
             except (
                 ClientError,
                 TimeoutError,
@@ -132,6 +139,88 @@ class TapoEventManager(EventManager):
     transport_error: str | None = None
     subscription_lost = False
     _confirmed_transport: str | None = None
+    _last_pullpoint_update: datetime | None = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.advertised_topics: dict[str, list[str]] = {}
+        self.advertised_fields: dict[tuple[str, str], Event] = {}
+        self.event_fields: dict[str, tuple[str, str]] = {}
+        self.fixed_topic_set: bool | None = None
+        self.event_properties_error: str | None = None
+
+    async def async_discover_event_properties(self) -> None:
+        """Read advertised topics with a time limit so events can still start."""
+        try:
+            async with asyncio.timeout(5):
+                service = await self.device.create_events_service()
+                properties = await service.GetEventProperties()
+            self.fixed_topic_set = getattr(properties, "FixedTopicSet", None)
+            topic_set = getattr(properties, "TopicSet", None)
+            for topic, description in _iter_advertised_topics(
+                getattr(topic_set, "_value_1", None) or ()
+            ):
+                fields = []
+                self.advertised_topics[topic] = fields
+                if description is None or description.get("IsProperty") not in (
+                    "true",
+                    "1",
+                ):
+                    continue
+                for item in description.findall("./{*}Data/{*}SimpleItemDescription"):
+                    field = item.get("Name")
+                    if field and item.get("Type", "").rsplit(":", 1)[-1] == "boolean":
+                        fields.append(field)
+                        self.advertised_fields[
+                            topic, field
+                        ] = await self._async_advertised_sensor(
+                            topic, field, description
+                        )
+        except Exception as err:
+            self.event_properties_error = type(err).__name__
+            LOGGER.debug(
+                "Unable to read ONVIF event properties for %s", self.name, exc_info=True
+            )
+
+    async def _async_advertised_sensor(self, topic, field, description) -> Event:
+        uid = f"{self.unique_id}_advertised_{topic}|{field}"
+        event = Event(
+            uid=uid, name=_binary_name(topic, field), platform="binary_sensor"
+        )
+        if (parser := get_parser(topic)) is None:
+            return event
+
+        source = [
+            SimpleNamespace(Name=item.get("Name"), Value="")
+            for item in description.findall("./{*}Source/{*}SimpleItemDescription")
+        ]
+        message = SimpleNamespace(
+            Topic=SimpleNamespace(_value_1=topic),
+            Message=SimpleNamespace(
+                _value_1=SimpleNamespace(
+                    Source=SimpleNamespace(SimpleItem=source),
+                    Data=SimpleNamespace(
+                        SimpleItem=[SimpleNamespace(Name=field, Value="false")]
+                    ),
+                )
+            ),
+        )
+        try:
+            templates = await parser(self.unique_id, message)
+        except (
+            UnknownTopicError,
+            AttributeError,
+            IndexError,
+            KeyError,
+            TypeError,
+            ValueError,
+        ):
+            return event
+        if len(templates) == 1 and templates[0].platform == "binary_sensor":
+            event.name = templates[0].name
+            event.device_class = templates[0].device_class
+            event.entity_enabled = templates[0].entity_enabled
+        return event
 
     @property
     def transport(self) -> str | None:
@@ -179,16 +268,20 @@ class TapoEventManager(EventManager):
 
     @callback
     def _async_confirm_response(self, transport: str) -> None:
+        was_connected = self.connection_state is True
         now = dt_util.utcnow()
-        if (
-            self.connection_state is not True
-            or self.last_response is None
-            or now - self.last_response >= timedelta(minutes=1)
+        self.last_response = now
+        self.transport_error = None
+        self.subscription_lost = False
+        self._confirmed_transport = transport
+        # Core already updates listeners when it delivers a webhook notification.
+        # Periodically update diagnostics for empty PullPoint responses, too.
+        if transport == "pullpoint" and (
+            not was_connected
+            or self._last_pullpoint_update is None
+            or now - self._last_pullpoint_update >= timedelta(minutes=1)
         ):
-            self.last_response = now
-            self.transport_error = None
-            self.subscription_lost = False
-            self._confirmed_transport = transport
+            self._last_pullpoint_update = now
             self.async_callback_listeners()
 
     @callback
@@ -215,7 +308,12 @@ class TapoEventManager(EventManager):
             states = {
                 name: state
                 for name, value in data.items()
-                if (state := _binary_value(name, value)) is not None
+                if (
+                    state := _binary_value(
+                        name, value, (topic, name) in self.advertised_fields
+                    )
+                )
+                is not None
             }
 
             if operation == "Deleted":
@@ -252,7 +350,12 @@ class TapoEventManager(EventManager):
         """Keep Core's IDs and create sensors for boolean fields it cannot parse."""
         parser = get_parser(topic)
         core_uids = await _async_parsed_uids(parser, self.unique_id, message)
-        if core_uids is None or (core_uids and len(items) == 1):
+        if core_uids is None:
+            return []
+        if core_uids and len(items) == 1:
+            self.event_fields.update(
+                dict.fromkeys(core_uids, (topic, next(iter(states))))
+            )
             return []
 
         extra_messages = []
@@ -268,6 +371,10 @@ class TapoEventManager(EventManager):
                 if single_uids is None:
                     continue
                 if single_uids - claimed_uids:
+                    if isinstance(field, str) and field in states:
+                        self.event_fields.update(
+                            dict.fromkeys(single_uids - claimed_uids, (topic, field))
+                        )
                     claimed_uids.update(single_uids)
                     if single_uids - core_uids:
                         extra_messages.append(single)
@@ -276,6 +383,7 @@ class TapoEventManager(EventManager):
 
             if isinstance(field, str) and field in states:
                 uid = f"{prefix}{field}"
+                self.event_fields[uid] = (topic, field)
                 self.get_uids_by_platform("binary_sensor").add(uid)
                 # Share Core's state store so subscription loss clears these too.
                 self._events[uid] = Event(
@@ -305,7 +413,24 @@ async def _async_parsed_uids(parser, unique_id, message) -> set[str] | None:
         return set()
 
 
-def _binary_value(name, value) -> bool | None:
+def _iter_advertised_topics(nodes, parent=""):
+    for node in nodes:
+        if not isinstance(getattr(node, "tag", None), str):
+            continue
+        name = node.tag.rsplit("}", 1)[-1]
+        if name == "MessageDescription":
+            continue
+        prefix = getattr(node, "prefix", None)
+        if not parent and node.tag.startswith(_STANDARD_TOPICS):
+            prefix = "tns1"
+        path = f"{prefix}:{name}" if prefix else name
+        topic = f"{parent}/{path}" if parent else path
+        if node.get(_TOPIC_MARKER) in ("true", "1"):
+            yield topic, node.find("./{*}MessageDescription")
+        yield from _iter_advertised_topics(node, topic)
+
+
+def _binary_value(name, value, advertised=False) -> bool | None:
     """Distinguish ONVIF boolean values from counters and other scalars."""
     if isinstance(value, bool):
         return value
@@ -313,7 +438,9 @@ def _binary_value(name, value) -> bool | None:
         value = value.strip().casefold()
         if value in ("true", "false"):
             return value == "true"
-        if name.startswith("Is") and name[2:3].isupper() and value in ("0", "1"):
+        if value in ("0", "1") and (
+            advertised or (name.startswith("Is") and name[2:3].isupper())
+        ):
             return value == "1"
     return None
 

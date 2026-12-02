@@ -165,9 +165,9 @@ data:
 
 ## ONVIF detection events
 
-Turn on **Enable ONVIF detection events** in the integration options. Detection sensors appear when the camera first reports their state and keep their entity IDs on reload. **ONVIF connection** shows Connected after a successful PullPoint response or a received webhook. **Last notification** shows when the camera last sent an event.
+Turn on **Enable ONVIF detection events** in the integration options. Advertised on/off sensors appear with an unknown state until the camera reports a value. Other sensors appear with their first event. **ONVIF connection** lists the advertised topics, event capabilities, and last response.
 
-To see what your camera sends, listen for `tapo_control_onvif_event` in **Developer tools → Events** and trigger a detection. Use the `entry_id`, `topic`, and detection field from the event in your automation. Filtering for `operation: Changed` skips startup reports. If your camera omits `operation`, leave that filter out.
+To see what your camera sends, listen for `tapo_control_onvif_event` in **Developer tools → Events** and trigger a detection. Use the `entry_id`, `topic`, and detection field from the event in your automation. Some cameras label live reports `Initialized`, so check what yours sends before filtering by `operation`.
 
 ```yaml
 alias: Tapo person detected
@@ -177,7 +177,6 @@ triggers:
     event_data:
       entry_id: YOUR_CAMERA_ENTRY_ID
       topic: tns1:RuleEngine/PeopleDetector/People
-      operation: Changed
       data:
         IsPeople: "true"
 actions:
@@ -337,16 +336,14 @@ logger:
 - Make sure the camera has motion detection turned on
 - Make sure the camera has privacy mode turned off
 - Make sure the camera can see you and your movement
-- If you have webhooks enabled, and your Home Assistant internal URL is reachable on HTTP, make sure camera can reach it.
-- Make sure you have correct IP set for Home Assistant. Turn on Advanced Mode under `/profile`. Go to `/config/network` and under `Network Adapter` verify correct IP is shown for the device. If it is not correct, under `Home Assistant URL` uncheck `Automatic` next to `Local Network` and set it to `http://<some IP address>:8123`. **DO NOT USE HTTPS**.
+- Webhooks need a local HTTP URL the camera can reach. In **Settings → System → Network**, use the Docker host's LAN address and published port if Home Assistant runs in a bridge container. Disable webhooks to use PullPoint when the camera cannot reach Home Assistant.
 - Certain camera firmwares have pullpoint broken, with only webhooks working. If you are not able to run webhooks because of above (https, or vlan setup), binary sensor will never show up.
 - Try walking in front of the camera
 - If above didn't work, restart the camera and try again
 
 Also make sure that:
 
-- binary sensor is not disabled via entity, check .storage/core.entity_registry for disabled entities, look for "disabled_by": "user" on platform "tapo_control". If it is, remove the whole entity or change to "disabled_by": null, and restart HASS.
-- binary sensor is enabled in tapo integration options
+- The binary sensor is enabled on the camera's device page in Home Assistant. Include disabled entities when searching for it.
 - onvif port 2020 on camera is opened
 - onvif on camera is not being used more than once concurrently, and is only used by this integration
 </details>
