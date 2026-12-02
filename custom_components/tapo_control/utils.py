@@ -2,6 +2,7 @@ import asyncio
 import datetime
 import filecmp
 import hashlib
+from ipaddress import ip_address
 import pathlib
 import re
 import onvif
@@ -31,7 +32,6 @@ from haffmpeg.tools import IMAGE_JPEG, ImageFrame
 from aiohttp import ClientError
 from onvif.exceptions import ONVIFError
 from pytapo import Tapo
-from yarl import URL
 from zeep.exceptions import Fault, TransportError
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
@@ -53,7 +53,10 @@ from .const import (
     DOMAIN_CONFIG,
     ENABLE_MEDIA_SYNC,
     DOMAIN,
-    ENABLE_WEBHOOKS,
+    CONF_ONVIF_TRANSPORT,
+    ONVIF_TRANSPORT_AUTO,
+    ONVIF_TRANSPORT_PULLPOINT,
+    ONVIF_TRANSPORT_WEBHOOKS,
     HOT_DIR_DELETE_TIME,
     LOGGER,
     CLOUD_PASSWORD,
@@ -95,16 +98,26 @@ def _is_used_by_tplink(hass: HomeAssistant, host: str) -> bool:
     return False
 
 
-def isUsingHTTPS(hass):
+def _onvif_webhook_url_error(hass) -> str | None:
+    """Check the same Home Assistant URL that Core gives to the camera."""
     try:
-        base_url = get_url(hass, prefer_external=False)
-    except NoURLAvailableError:
-        try:
-            base_url = get_url(hass, prefer_external=True)
-        except NoURLAvailableError:
-            return True
-    LOGGER.debug("Detected base_url schema: " + URL(base_url).scheme)
-    return URL(base_url).scheme == "https"
+        url = urllib.parse.urlsplit(get_url(hass, prefer_external=False))
+    except (NoURLAvailableError, ValueError):
+        return "webhook_url_unavailable"
+    if url.scheme != "http":
+        return "webhook_requires_http"
+    host = (url.hostname or "").rstrip(".").lower()
+    if not host:
+        return "webhook_url_unavailable"
+    if host == "localhost" or host.endswith(".localhost"):
+        return "webhook_url_not_reachable_from_camera"
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return None
+    if address.is_loopback or address.is_unspecified:
+        return "webhook_url_not_reachable_from_camera"
+    return None
 
 
 def mark_entry_data_for_refresh(hass: HomeAssistant, entry: dict) -> None:
@@ -2942,34 +2955,47 @@ async def setupEvents(hass, config_entry, entry_data):
     if events.started:
         return True
 
-    use_webhooks = (
-        isUsingHTTPS(hass) is False and config_entry.data.get(ENABLE_WEBHOOKS) is True
+    transport = config_entry.data.get(CONF_ONVIF_TRANSPORT, ONVIF_TRANSPORT_AUTO)
+    webhook_url_error = (
+        None if transport == ONVIF_TRANSPORT_PULLPOINT else _onvif_webhook_url_error(hass)
     )
+    entry_data["onvifWebhookUrlError"] = webhook_url_error
+    use_webhooks = transport != ONVIF_TRANSPORT_PULLPOINT and webhook_url_error is None
     host = config_entry.data.get(CONF_IP_ADDRESS)
-    stage = "getting event capabilities"
-    error = "subscription_unavailable"
     try:
         capabilities = await entry_data["eventsDevice"].get_capabilities() or {}
-        event_capabilities = capabilities.get("Events") or {}
-        entry_data["onvifEventCapabilities"] = {
-            key: value
-            for key, value in event_capabilities.items()
-            if isinstance(value, bool)
-        }
-        pullpoint_support = event_capabilities.get("WSPullPointSupport")
-        use_pullpoint = pullpoint_support is not False
+    except (TimeoutError, ClientError, ONVIFError, Fault, TransportError) as err:
         LOGGER.debug(
-            "Starting ONVIF events for %s: pullpoint=%s, webhooks=%s.",
+            "Could not read ONVIF capabilities for %s: %s", host, type(err).__name__
+        )
+        capabilities = {}
+    event_capabilities = capabilities.get("Events") or {}
+    entry_data["onvifEventCapabilities"] = {
+        key: value
+        for key, value in event_capabilities.items()
+        if isinstance(value, bool)
+    }
+    use_pullpoint = (
+        transport != ONVIF_TRANSPORT_WEBHOOKS
+        and event_capabilities.get("WSPullPointSupport") is not False
+    )
+    started = False
+    error = "subscription_unavailable"
+    if not use_pullpoint and not use_webhooks:
+        error = webhook_url_error or "pullpoint_unsupported"
+    else:
+        LOGGER.debug(
+            "Starting ONVIF events for %s: mode=%s, pullpoint=%s, webhooks=%s.",
             host,
+            transport,
             use_pullpoint,
             use_webhooks,
         )
-        stage = "starting event subscriptions"
-        started = await events.async_start(use_pullpoint, use_webhooks)
-    except Exception as err:
-        LOGGER.debug("ONVIF events for %s failed while %s.", host, stage, exc_info=True)
-        error = f"{stage}: {type(err).__name__}"
-        started = False
+        try:
+            started = await events.async_start(use_pullpoint, use_webhooks)
+        except Exception as err:
+            LOGGER.debug("Unable to start ONVIF events for %s.", host, exc_info=True)
+            error = f"starting event subscriptions: {type(err).__name__}"
 
     if not started:
         # Core leaves failed subscriptions in FAILED until they are stopped.

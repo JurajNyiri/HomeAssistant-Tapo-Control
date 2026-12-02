@@ -1,6 +1,13 @@
 {
   "title": "Tapo: Cameras Control",
   "selector": {
+    "onvif_transport": {
+      "options": {
+        "auto": "Auto",
+        "webhooks": "Webhooks",
+        "pullpoint": "PullPoint"
+      }
+    },
     "live_view_mode": {
       "options": {
         "home_assistant": "Home Assistant (automatic)",
@@ -64,7 +71,7 @@
       "other_options": {
         "data": {
           "enable_motion_sensor": "Enable ONVIF detection events",
-          "enable_webhooks": "Enable webhooks",
+          "onvif_transport": "ONVIF event transport",
           "enable_time_sync": "Automatically synchronise time",
           "enable_sound_detection": "Enable sound threshold detection (restart required)",
           "sound_detection_peak": "[Sound Detection] Peak in dB. 0 is very loud and -100 is low.",
@@ -80,6 +87,7 @@
         },
         "description": "Almost there!\nJust some final options...",
         "data_description": {
+          "onvif_transport": "Auto uses webhooks when the camera can reach Home Assistant over HTTP, with PullPoint as fallback.",
           "live_view_mode": "**Home Assistant (automatic)** is the default. Home Assistant chooses HLS or an available WebRTC provider such as go2rtc.\n\n**Native WebRTC (experimental)** uses the integration’s own player and supports two-way audio on compatible cameras. It may use more CPU.\n\n**MJPEG (video only)** streams JPEG frames for live view. Choose another mode for audio or Home Assistant recording."
         }
       }
@@ -161,7 +169,7 @@
           "username": "Username",
           "password": "Password",
           "enable_motion_sensor": "Enable ONVIF detection events",
-          "enable_webhooks": "Enable webhooks",
+          "onvif_transport": "ONVIF event transport",
           "show_on_map": "Show camera on map",
           "cloud_password": "Cloud Password (Optional)",
           "extra_arguments": "Extra arguments for ffmpeg (restart required)",
@@ -175,6 +183,7 @@
         },
         "description": "Modify settings of your Tapo Camera.",
         "data_description": {
+          "onvif_transport": "Auto uses webhooks when the camera can reach Home Assistant over HTTP, with PullPoint as fallback.",
           "direct_stream_arguments": "Advanced overrides for direct streams and snapshots. An empty mapping restores defaults. Set -vsync to null to omit it. Supported: -loglevel, -probesize, -analyzeduration, -frames:v, -map-video, -vsync, -c:v, -f. Applies when a new stream starts; reload the integration to stop existing streams. Native camera snapshots are unaffected.",
           "live_view_mode": "**Home Assistant (automatic)** is the default. Home Assistant chooses HLS or an available WebRTC provider such as go2rtc.\n\n**Native WebRTC (experimental)** uses the integration’s own player and supports two-way audio on compatible cameras. It may use more CPU.\n\n**MJPEG (video only)** streams JPEG frames for live view. Choose another mode for audio or Home Assistant recording."
         }
@@ -250,6 +259,22 @@
               "awaiting_response": "Awaiting camera response",
               "connected": "Connected",
               "disconnected": "Disconnected"
+            }
+          },
+          "transport_mode": {
+            "name": "Transport mode",
+            "state": {
+              "auto": "Auto",
+              "webhooks": "Webhooks",
+              "pullpoint": "PullPoint"
+            }
+          },
+          "webhook_url_error": {
+            "name": "Webhook URL issue",
+            "state": {
+              "webhook_url_unavailable": "Home Assistant has no webhook URL",
+              "webhook_requires_http": "Webhooks require an HTTP URL",
+              "webhook_url_not_reachable_from_camera": "The webhook URL points to a local-only address"
             }
           },
           "advertised_topics": {

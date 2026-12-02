@@ -1,6 +1,13 @@
 {
   "title": "Tapo: sterowanie kamerami",
   "selector": {
+    "onvif_transport": {
+      "options": {
+        "auto": "Automatycznie",
+        "webhooks": "Webhooki",
+        "pullpoint": "PullPoint"
+      }
+    },
     "live_view_mode": {
       "options": {
         "home_assistant": "Home Assistant (automatyczny)",
@@ -62,7 +69,7 @@
       "other_options": {
         "data": {
           "enable_motion_sensor": "Włącz zdarzenia wykrywania ONVIF",
-          "enable_webhooks": "Włącz webhooki",
+          "onvif_transport": "Transport zdarzeń ONVIF",
           "enable_time_sync": "Automatyczna synchronizacja czasu",
           "enable_sound_detection": "Włącz detekcję dźwięku (wymagany restart)",
           "sound_detection_peak": "[Detekcja dźwięku] Próg szczytu w dB (0 = bardzo głośno, −100 = cicho)",
@@ -159,7 +166,7 @@
           "username": "Nazwa użytkownika",
           "password": "Hasło",
           "enable_motion_sensor": "Włącz zdarzenia wykrywania ONVIF",
-          "enable_webhooks": "Włącz webhooki",
+          "onvif_transport": "Transport zdarzeń ONVIF",
           "show_on_map": "Pokaż kamerę na mapie",
           "cloud_password": "Hasło do chmury (opcjonalnie)",
           "extra_arguments": "Dodatkowe argumenty dla ffmpeg (wymagany restart)",

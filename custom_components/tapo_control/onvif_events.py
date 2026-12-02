@@ -286,6 +286,9 @@ class TapoEventManager(EventManager):
 
     @callback
     def async_mark_events_stale(self) -> None:
+        if self.transport == "webhook":
+            # Resume the paused PullPoint manager while Core renews the webhook.
+            super().async_webhook_failed()
         self.subscription_lost = self.started
         self._confirmed_transport = None
         super().async_mark_events_stale()

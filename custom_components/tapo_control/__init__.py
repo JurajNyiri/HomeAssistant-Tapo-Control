@@ -39,6 +39,9 @@ from .const import (
     LIVE_VIEW_HOME_ASSISTANT,
     LIVE_VIEW_NATIVE_WEBRTC,
     ENABLE_WEBHOOKS,
+    CONF_ONVIF_TRANSPORT,
+    ONVIF_TRANSPORT_AUTO,
+    ONVIF_TRANSPORT_PULLPOINT,
     IS_KLAP_DEVICE,
     LOGGER,
     DOMAIN,
@@ -88,7 +91,6 @@ from .utils import (
     getEntryStorageFile,
     getHotDirPathForEntry,
     getIP,
-    isUsingHTTPS,
     isBatteryPowered,
     mediaCleanup,
     registerController,
@@ -505,6 +507,15 @@ async def async_migrate_entry(hass, config_entry: ConfigEntry):
         await async_migrate_onvif_unique_ids(hass, config_entry)
         hass.config_entries.async_update_entry(config_entry, version=27)
 
+    if config_entry.version == 27:
+        new = dict(config_entry.data)
+        use_webhooks = new.pop(ENABLE_WEBHOOKS, False)
+        new.setdefault(
+            CONF_ONVIF_TRANSPORT,
+            ONVIF_TRANSPORT_AUTO if use_webhooks else ONVIF_TRANSPORT_PULLPOINT,
+        )
+        hass.config_entries.async_update_entry(config_entry, data=new, version=28)
+
     LOGGER.info("Migration to version %s successful", config_entry.version)
 
     return True
@@ -661,14 +672,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         hass.data[DOMAIN][entry.entry_id] = {}
         if "setup_retries" not in hass.data[DOMAIN][entry.entry_id]:
             hass.data[DOMAIN][entry.entry_id]["setup_retries"] = 0
-
-    LOGGER.debug("Checking for HTTPS on HA")
-    if isUsingHTTPS(hass):
-        LOGGER.warning(
-            "Home Assistant is running on HTTPS or it was not able to detect base_url schema. Disabling webhooks."
-        )
-    else:
-        LOGGER.debug("HA is not using HTTPS.")
 
     try:
         LOGGER.debug(isKlapDevice)

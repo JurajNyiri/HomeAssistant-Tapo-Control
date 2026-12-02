@@ -26,6 +26,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util.enum import try_parse_enum
 from .const import (
+    CONF_ONVIF_TRANSPORT,
     DOMAIN,
     LOGGER,
     ENABLE_SOUND_DETECTION,
@@ -35,6 +36,7 @@ from .const import (
     SOUND_DETECTION_DURATION,
     SOUND_DETECTION_RESET,
     SIGNAL_ONVIF_EVENTS,
+    ONVIF_TRANSPORT_AUTO,
 )
 from .utils import build_device_info, getStreamSource
 from .tapo.entities import TapoBinarySensorEntity
@@ -584,6 +586,9 @@ class TapoOnvifConnectionSensor(BinarySensorEntity):
         return {
             "connection_status": self._connection_status,
             "camera_discovered": bool(self._entry["eventsDevice"]),
+            "transport_mode": self._entry["entry"].data.get(
+                CONF_ONVIF_TRANSPORT, ONVIF_TRANSPORT_AUTO
+            ),
             "transport": events.transport if events else None,
             "pullpoint_state": pullpoint,
             "webhook_state": webhook,
@@ -594,6 +599,7 @@ class TapoOnvifConnectionSensor(BinarySensorEntity):
             ),
             "last_notification": events.last_notification if events else None,
             "last_error": error,
+            "webhook_url_error": self._entry.get("onvifWebhookUrlError"),
             "advertised_topics": events.advertised_topics if events else None,
             "fixed_topic_set": events.fixed_topic_set if events else None,
             "event_properties_error": events.event_properties_error if events else None,

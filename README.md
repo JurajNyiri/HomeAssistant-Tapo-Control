@@ -167,6 +167,8 @@ data:
 
 Turn on **Enable ONVIF detection events** in the integration options. Advertised on/off sensors appear automatically. Other sensors appear with their first event. With an active subscription, sensors show **Unknown** until the camera reports a value. Open **ONVIF connection** for the connection status, advertised topics, and last response.
 
+See [ONVIF event transport](docs/onvif-event-transport.md) for Auto, Webhooks, and PullPoint.
+
 To see what your camera sends, listen for `tapo_control_onvif_event` in **Developer tools → Events** and trigger a detection. Use the `entry_id`, `topic`, and detection field from the event in your automation. Some cameras label live reports `Initialized`, so check what yours sends before filtering by `operation`.
 
 ```yaml
@@ -336,8 +338,7 @@ logger:
 - Make sure the camera has motion detection turned on
 - Make sure the camera has privacy mode turned off
 - Make sure the camera can see you and your movement
-- Webhooks need a local HTTP URL the camera can reach. In **Settings → System → Network**, use the Docker host's LAN address and published port if Home Assistant runs in a bridge container. Disable webhooks to use PullPoint when the camera cannot reach Home Assistant.
-- Certain camera firmwares have pullpoint broken, with only webhooks working. If you are not able to run webhooks because of above (https, or vlan setup), binary sensor will never show up.
+- Check the [ONVIF event transport](docs/onvif-event-transport.md) and the camera's **ONVIF connection** diagnostic.
 - Try walking in front of the camera
 - If above didn't work, restart the camera and try again
 
@@ -463,24 +464,9 @@ Note: If the device is not exposing Onvif interface (most likely if it is batter
 </details>
 
 <details>
-  <summary>What is webhook when referred to on camera?</summary>
+  <summary>How do ONVIF Webhooks and PullPoint work?</summary>
 
-Camera uses ONVIF standard to communicate motion events. This communication can work with 2 ways:
-
-1. Pullpoint: Client opens connection to the camera and waits until the camera responds. Camera responds only when there is some event to communicate. After camera responds, client reopens the connection and waits again.
-2. Webhook: Client tells the camera its URL to receive events at. When an event happens, camera communicates this to the URL client defined.
-
-Webhooks are the preffered method of communication as they are faster and lighter. That being said;
-
-- Webhooks require an HTTP only HA setup because Tapo cameras do not support HTTPS webhooks
-- Webhooks require a proper base_url to be defined in HA, so that the URL communicated is correct (you can check URL sent by enabling debug logs for homeassistant.onvif)
-
-Points above are automatically determined by this integration and if the HA does not meet the criteria, webhooks are disabled. That being said;
-
-- There are camera (and/or firmwares) which freeze when both webhooks and pullpoint connection is created, which happens at the start to see if webhooks is supported at all so that communication can fallback back to pullpoint.
-- There are camera firmwares which have pullpoint broken (1.3.6 C200) and only webhooks work
-
-For webhooks to work, all the user needs to do is make sure he is using HA on HTTP and that the HA is available on the URL communicated.
+See [ONVIF event transport](docs/onvif-event-transport.md).
 
 </details>
 

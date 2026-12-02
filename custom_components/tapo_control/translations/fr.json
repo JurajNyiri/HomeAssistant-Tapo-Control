@@ -1,6 +1,13 @@
 {
   "title": "Tapo: Contrôle Caméras",
   "selector": {
+    "onvif_transport": {
+      "options": {
+        "auto": "Automatique",
+        "webhooks": "Webhooks",
+        "pullpoint": "PullPoint"
+      }
+    },
     "live_view_mode": {
       "options": {
         "home_assistant": "Home Assistant (automatique)",
@@ -62,7 +69,7 @@
       "other_options": {
         "data": {
           "enable_motion_sensor": "Activer les événements de détection ONVIF",
-          "enable_webhooks": "Activer les webhooks",
+          "onvif_transport": "Transport des événements ONVIF",
           "enable_time_sync": "Synchroniser automatiquement l'heure",
           "enable_sound_detection": "Activer la détection du seuil sonore (redémarrage requis)",
           "sound_detection_peak": "[Détection sonore] Pic en dB. 0 est très fort et -100 est faible.",
@@ -156,7 +163,7 @@
           "username": "Nom d'utilisateur",
           "password": "Mot de passe",
           "enable_motion_sensor": "Activer les événements de détection ONVIF",
-          "enable_webhooks": "Activer les webhooks",
+          "onvif_transport": "Transport des événements ONVIF",
           "show_on_map": "Afficher la caméra sur la carte",
           "cloud_password": "Mot de passe Cloud (facultatif)",
           "extra_arguments": "Arguments supplémentaires pour ffmpeg (redémarrage requis)",

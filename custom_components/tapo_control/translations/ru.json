@@ -1,6 +1,13 @@
 {
   "title": "Tapo: Управление камерами",
   "selector": {
+    "onvif_transport": {
+      "options": {
+        "auto": "Автоматически",
+        "webhooks": "Вебхуки",
+        "pullpoint": "PullPoint"
+      }
+    },
     "live_view_mode": {
       "options": {
         "home_assistant": "Home Assistant (автоматически)",
@@ -53,7 +60,7 @@
       "other_options": {
         "data": {
           "enable_motion_sensor": "Включить события обнаружения ONVIF",
-          "enable_webhooks": "Включить webhook",
+          "onvif_transport": "Способ доставки событий ONVIF",
           "enable_time_sync": "Автоматическая синхронизация времени",
           "enable_sound_detection": "Включить обнаружение порога звука (требуется перезапуск)",
           "sound_detection_peak": "[Обнаружение звука] Пик в дБ. 0 - очень громко, а -100 - тихо.",
@@ -137,7 +144,7 @@
           "username": "Имя пользователя",
           "password": "Пароль",
           "enable_motion_sensor": "Включить события обнаружения ONVIF",
-          "enable_webhooks": "Включить webhook",
+          "onvif_transport": "Способ доставки событий ONVIF",
           "show_on_map": "Показывать камеру на карте",
           "cloud_password": "Пароль от облака (необязательно)",
           "extra_arguments": "Дополнительные аргументы для ffmpeg (требуется перезапуск)",
