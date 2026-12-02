@@ -165,7 +165,7 @@ data:
 
 ## ONVIF detection events
 
-Turn on **Enable ONVIF detection events** in the integration options. Advertised on/off sensors appear with an unknown state until the camera reports a value. Other sensors appear with their first event. **ONVIF connection** lists the advertised topics, event capabilities, and last response.
+Turn on **Enable ONVIF detection events** in the integration options. Advertised on/off sensors appear automatically. Other sensors appear with their first event. With an active subscription, sensors show **Unknown** until the camera reports a value. Open **ONVIF connection** for the connection status, advertised topics, and last response.
 
 To see what your camera sends, listen for `tapo_control_onvif_event` in **Developer tools → Events** and trigger a detection. Use the `entry_id`, `topic`, and detection field from the event in your automation. Some cameras label live reports `Initialized`, so check what yours sends before filtering by `operation`.
 

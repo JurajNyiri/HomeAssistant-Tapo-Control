@@ -243,6 +243,15 @@
       "onvif_connection": {
         "name": "ONVIF connection",
         "state_attributes": {
+          "connection_status": {
+            "name": "Connection status",
+            "state": {
+              "connecting": "Connecting",
+              "awaiting_response": "Awaiting camera response",
+              "connected": "Connected",
+              "disconnected": "Disconnected"
+            }
+          },
           "advertised_topics": {
             "name": "Advertised ONVIF topics"
           },

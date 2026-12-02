@@ -512,11 +512,11 @@ class TapoMotionSensor(BinarySensorEntity):
 
     @property
     def available(self) -> bool:
-        """Wait for a state from the active ONVIF subscription."""
+        """Allow an active subscription to report an unknown detection state."""
         if self.is_on is not None:
             return True
         events = self._entry["events"]
-        return bool(self.advertised and events and events.connection_state is not False)
+        return bool(events and events.connection_state is not False)
 
     @property
     def is_on(self) -> bool | None:
@@ -551,8 +551,25 @@ class TapoOnvifConnectionSensor(BinarySensorEntity):
 
     @property
     def is_on(self) -> bool | None:
+        status = self._connection_status
+        if status in ("connecting", "awaiting_response"):
+            return None
+        return status == "connected"
+
+    @property
+    def _connection_status(self) -> str:
         events = self._entry["events"]
-        return events.connection_state if events else False
+        if events:
+            if events.connection_state is True:
+                return "connected"
+            if events.connection_state is None:
+                return "awaiting_response"
+            if events.transport_error or events.subscription_lost:
+                return "disconnected"
+        task = self._entry.get("onvifSetupTask")
+        if not self._entry["onvifError"] and (task is None or not task.done()):
+            return "connecting"
+        return "disconnected"
 
     @property
     def extra_state_attributes(self) -> dict:
@@ -565,6 +582,7 @@ class TapoOnvifConnectionSensor(BinarySensorEntity):
                 "subscription_lost" if events.subscription_lost else error
             )
         return {
+            "connection_status": self._connection_status,
             "camera_discovered": bool(self._entry["eventsDevice"]),
             "transport": events.transport if events else None,
             "pullpoint_state": pullpoint,
