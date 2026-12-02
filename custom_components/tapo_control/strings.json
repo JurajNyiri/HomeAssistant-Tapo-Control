@@ -63,7 +63,7 @@
       },
       "other_options": {
         "data": {
-          "enable_motion_sensor": "Enable motion sensor",
+          "enable_motion_sensor": "Enable ONVIF detection events",
           "enable_webhooks": "Enable webhooks",
           "enable_time_sync": "Automatically synchronise time",
           "enable_sound_detection": "Enable sound threshold detection (restart required)",
@@ -160,7 +160,7 @@
           "control_port": "Control Port",
           "username": "Username",
           "password": "Password",
-          "enable_motion_sensor": "Enable motion sensor",
+          "enable_motion_sensor": "Enable ONVIF detection events",
           "enable_webhooks": "Enable webhooks",
           "show_on_map": "Show camera on map",
           "cloud_password": "Cloud Password (Optional)",
@@ -239,6 +239,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "onvif_connection": {
+        "name": "ONVIF connection"
+      }
+    },
     "light": {
       "nightlight": {
         "name": "Nightlight"

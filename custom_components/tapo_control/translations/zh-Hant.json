@@ -53,7 +53,7 @@
       },
       "other_options": {
         "data": {
-          "enable_motion_sensor": "啟用動態感測器",
+          "enable_motion_sensor": "啟用 ONVIF 偵測事件",
           "enable_webhooks": "啟用 webhooks",
           "enable_time_sync": "自動同步時間",
           "enable_sound_detection": "啟用聲音閾值檢測（需要重新啟動）",
@@ -146,7 +146,7 @@
           "control_port": "控制埠",
           "username": "使用者名稱",
           "password": "密碼",
-          "enable_motion_sensor": "啟用動態感測器",
+          "enable_motion_sensor": "啟用 ONVIF 偵測事件",
           "enable_webhooks": "啟用 webhooks",
           "show_on_map": "在地圖上顯示攝影機",
           "cloud_password": "雲端密碼（可選）",
@@ -185,6 +185,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "onvif_connection": {
+        "name": "ONVIF 連線"
+      }
+    },
     "light": {
       "nightlight": {
         "name": "夜燈"

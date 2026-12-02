@@ -1,0 +1,1 @@
+"""Versioned config entry migrations."""

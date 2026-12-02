@@ -1,7 +1,6 @@
 import datetime
 import hashlib
 import asyncio
-from aiohttp import ClientError
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.components.ffmpeg import CONF_EXTRA_ARGUMENTS
@@ -96,9 +95,8 @@ from .utils import (
     getCamData,
     isRtspStreamWorking,
     setupOnvif,
-    setupEvents,
+    async_stop_onvif,
     update_listener,
-    initOnvifEvents,
     syncTime,
     getLatestFirmwareVersion,
     findMedia,
@@ -112,6 +110,7 @@ from pytapo.version import PYTAPO_VERSION
 from datetime import timedelta
 
 from .utils import getColdFiles, getRecording
+from .migrations.v27_onvif_unique_ids import async_migrate_onvif_unique_ids
 
 
 async def async_setup(hass: HomeAssistant, config: dict):
@@ -502,6 +501,10 @@ async def async_migrate_entry(hass, config_entry: ConfigEntry):
         )
         hass.config_entries.async_update_entry(config_entry, data=new, version=26)
 
+    if config_entry.version == 26:
+        await async_migrate_onvif_unique_ids(hass, config_entry)
+        hass.config_entries.async_update_entry(config_entry, version=27)
+
     LOGGER.info("Migration to version %s successful", config_entry.version)
 
     return True
@@ -510,6 +513,7 @@ async def async_migrate_entry(hass, config_entry: ConfigEntry):
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     LOGGER.debug("Unloading tapo_control...")
     device = hass.data[DOMAIN][entry.entry_id]
+    device["unloading"] = True
     tasks = {
         task
         for item in [device, *device.get("childDevices", [])]
@@ -537,24 +541,16 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         ],
     )
     if not unloaded:
+        device["unloading"] = False
         return False
 
     if "udp_monitor" in hass.data[DOMAIN][entry.entry_id]:
         await hass.data[DOMAIN][entry.entry_id]["udp_monitor"].async_stop()
 
-    if hass.data[DOMAIN][entry.entry_id]["events"]:
-        LOGGER.debug("Stopping events...")
-        try:
-            async with asyncio.timeout(3):
-                await hass.data[DOMAIN][entry.entry_id]["events"].async_stop()
-        except (asyncio.TimeoutError, ClientError):
-            LOGGER.warning(
-                "Timed out waiting for onvif connection to close, proceeding."
-            )
-        LOGGER.debug("Events stopped.")
-
-    # Close controllers to avoid unclosed aiohttp sessions
-    await _close_controllers(hass, entry.entry_id)
+    try:
+        await async_stop_onvif(device)
+    finally:
+        await _close_controllers(hass, entry.entry_id, device)
 
     return True
 
@@ -591,11 +587,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         )
 
 
-async def _close_controllers(hass: HomeAssistant, entry_id: str):
-    data = hass.data.get(DOMAIN, {}).get(entry_id)
-    if not data:
-        return
-
+async def _close_controllers(hass: HomeAssistant, entry_id: str, data: dict):
     controllers = []
     if data.get("controller"):
         controllers.append(data["controller"])
@@ -611,7 +603,8 @@ async def _close_controllers(hass: HomeAssistant, entry_id: str):
             LOGGER.debug("Error closing controller during shutdown: %s", err)
 
     # Remove the entry data
-    hass.data[DOMAIN].pop(entry_id, None)
+    if hass.data[DOMAIN].get(entry_id) is data:
+        hass.data[DOMAIN].pop(entry_id)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
@@ -723,7 +716,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 and "error time" in str(error).lower()
             ):
                 # `lastTimeSync` is compared with `TIME_SYNC_PERIOD`, so offset it to back off 24 hours.
-                hass.data[DOMAIN][entry.entry_id]["lastTimeSync"] = (
+                entry_data["lastTimeSync"] = (
                     datetime.datetime.utcnow().timestamp()
                     + int(timedelta(hours=24).total_seconds())
                     - TIME_SYNC_PERIOD
@@ -740,16 +733,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 
         async def async_update_data():
             LOGGER.debug("async_update_data - entry")
-            tapoController = hass.data[DOMAIN][entry.entry_id]["controller"]
-            host = entry.data.get(CONF_IP_ADDRESS)
-            username = entry.data.get(CONF_USERNAME)
-            password = entry.data.get(CONF_PASSWORD)
-            motionSensor = entry.data.get(ENABLE_MOTION_SENSOR)
-            enableTimeSync = entry.data.get(ENABLE_TIME_SYNC)
-            # Disable onvif related capabilities if rtsp data not provided
-            if len(username) == 0 or len(password) == 0:
-                motionSensor = False
-                enableTimeSync = False
+            if entry_data.get("unloading"):
+                return
+            tapoController = entry_data["controller"]
             ts = datetime.datetime.utcnow().timestamp()
 
             async def _check_media_sync_watchdog(device):
@@ -775,73 +761,27 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                         async_update_sync_sensors(hass, entry.entry_id, device)
                     )
 
-            # motion detection retries
-            if motionSensor or enableTimeSync:
-                LOGGER.debug("Motion sensor or time sync is enabled.")
+            if (
+                (motionSensor or enableTimeSync)
+                and not (entry_data["isChild"] or entry_data["isParent"])
+                and tapoController.isKLAP is False
+            ):
+                await setupOnvif(hass, entry, entry_data, motionSensor)
+                if entry_data.get("unloading"):
+                    return
                 if (
-                    not hass.data[DOMAIN][entry.entry_id]["isChild"]
-                    and not hass.data[DOMAIN][entry.entry_id]["isParent"]
+                    enableTimeSync
+                    and entry_data["onvifManagement"]
+                    and ts - entry_data["lastTimeSync"] > TIME_SYNC_PERIOD
                 ):
-                    if (
-                        not hass.data[DOMAIN][entry.entry_id]["eventsDevice"]
-                        or not hass.data[DOMAIN][entry.entry_id]["onvifManagement"]
-                    ):
-                        # retry if connection to onvif failed
-                        LOGGER.debug("Retrying ONVIF connection to %s:2020.", host)
-                        onvifDevice = await initOnvifEvents(
-                            hass, host, username, password
-                        )
-                        if onvifDevice:
-                            LOGGER.debug("ONVIF retry connected to %s:2020.", host)
-                            hass.data[DOMAIN][entry.entry_id]["eventsDevice"] = (
-                                onvifDevice["device"]
-                            )
-                            hass.data[DOMAIN][entry.entry_id]["onvifManagement"] = (
-                                onvifDevice["device_mgmt"]
-                            )
-                            if motionSensor:
-                                await setupOnvif(hass, entry)
-                    elif (
-                        not hass.data[DOMAIN][entry.entry_id]["eventsSetup"]
-                        and motionSensor
-                    ):
-                        LOGGER.debug(
-                            "Setting up subscription to motion sensor events..."
-                        )
-                        # retry if subscription to events failed
-                        try:
-                            hass.data[DOMAIN][entry.entry_id]["eventsSetup"] = (
-                                await setupEvents(hass, entry)
-                            )
-                        except AssertionError as e:
-                            if str(e) != "PullPoint manager already started":
-                                raise AssertionError(e)
-
-                    else:
-                        LOGGER.debug("Motion sensor: OK")
-                else:
-                    LOGGER.debug(
-                        "Not updating motion sensor because device is child or parent."
-                    )
-
-                if (
-                    hass.data[DOMAIN][entry.entry_id]["onvifManagement"]
-                    and enableTimeSync
-                ):
-                    if (
-                        ts - hass.data[DOMAIN][entry.entry_id]["lastTimeSync"]
-                        > TIME_SYNC_PERIOD
-                    ):
-                        try:
-                            await syncTime(hass, entry.entry_id)
-                        except Exception as e:
-                            handleTimeSyncError(e)
+                    try:
+                        await syncTime(hass, entry.entry_id)
+                    except Exception as e:
+                        handleTimeSyncError(e)
                 ts = datetime.datetime.utcnow().timestamp()
-            else:
-                debugMsg = "Both motion sensor and time sync are disabled."
-                if len(username) == 0 or len(password) == 0:
-                    debugMsg += " This is because RTSP username or password is empty."
-                LOGGER.debug(debugMsg)
+                if entry_data.get("unloading"):
+                    return
+
             if (
                 ts - hass.data[DOMAIN][entry.entry_id]["lastFirmwareCheck"]
                 > UPDATE_CHECK_PERIOD
@@ -1007,6 +947,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         tapoCoordinator = DataUpdateCoordinator(
             hass,
             LOGGER,
+            config_entry=entry,
             name="Tapo resource status",
             update_method=async_update_data,
         )
@@ -1036,7 +977,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
 
         LOGGER.debug("Setting up entry data.")
         custom_stream_links = get_custom_stream_links(entry.data)
-        hass.data[DOMAIN][entry.entry_id] = {
+        entry_data = {
             "setup_retries": 0,
             "reauth_retries": 0,
             "runningMediaSync": False,
@@ -1066,12 +1007,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 MEDIA_THUMBNAIL_CACHE: entry.data.get(MEDIA_THUMBNAIL_CACHE, False),
                 MEDIA_THUMBNAIL_PRELOAD: entry.data.get(MEDIA_THUMBNAIL_PRELOAD, True),
             },
-            "motionSensorCreated": False,
+            "onvifMotionEnabled": bool(motionSensor) and tapoController.isKLAP is False,
             "eventsDevice": False,
             "onvifManagement": False,
             "eventsSetup": False,
             "events": False,
-            "eventsListener": False,
+            "onvifError": None,
             "entities": [],
             "noiseSensorStarted": False,
             "name": camData["basic_info"]["device_alias"],
@@ -1101,6 +1042,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             "timezoneOffset": timezoneOffset,
             "refreshEnabled": True,
         }
+        hass.data[DOMAIN][entry.entry_id] = entry_data
+        entry.async_on_unload(entry_data["update_listener"])
+        entry.async_on_unload(partial(async_stop_onvif, entry_data))
         LOGGER.debug("Entry data has been set up.")
 
         if tapoController.isKLAP is False:
@@ -1165,7 +1109,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                 "lastUpdate": 0,
                                 "lastFirmwareCheck": 0,
                                 "latestFirmwareVersion": False,
-                                "motionSensorCreated": False,
                                 "isDownloadingStream": False,
                                 "downloadedStreams": {},  # keeps track of all videos downloaded
                                 "downloadProgress": False,
@@ -1217,7 +1160,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
         )
         LOGGER.debug("Entities set up.")
 
-        # Needs to execute AFTER binary_sensor creation!
         LOGGER.debug(
             "ONVIF startup for %s: KLAP=%s, standalone=%s, motion=%s, time_sync=%s.",
             host,
@@ -1231,31 +1173,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             and camData["childDevices"] in (None, False)
             and (motionSensor or enableTimeSync)
         ):
-            onvifDevice = await initOnvifEvents(hass, host, username, password)
-            if onvifDevice:
-                hass.data[DOMAIN][entry.entry_id]["eventsDevice"] = onvifDevice["device"]
-                hass.data[DOMAIN][entry.entry_id]["onvifManagement"] = onvifDevice[
-                    "device_mgmt"
-                ]
-                if motionSensor:
-                    LOGGER.debug("Setting up motion sensor for the first time.")
-                    await setupOnvif(hass, entry)
-                else:
-                    debugMsg = "Motion sensor is disabled."
-                    if len(username) == 0 or len(password) == 0:
-                        debugMsg += " This is because RTSP username or password is empty."
-                    LOGGER.debug(debugMsg)
-                if enableTimeSync:
-                    try:
-                        await syncTime(hass, entry.entry_id)
-                    except Exception as e:
-                        handleTimeSyncError(e)
-            else:
-                LOGGER.debug(
-                    "ONVIF initialization failed for %s:2020. Continuing setup; "
-                    "ONVIF will be retried during camera updates.",
-                    host,
-                )
+            await setupOnvif(hass, entry, entry_data, motionSensor)
+            if enableTimeSync and entry_data["onvifManagement"]:
+                try:
+                    await syncTime(hass, entry.entry_id)
+                except Exception as e:
+                    handleTimeSyncError(e)
 
         # Media sync
         timeCorrection = await hass.async_add_executor_job(
@@ -1410,19 +1333,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                     f"Media sync for {device["name"]} disabled (inside mediaSync): {enableMediaSync}"
                 )
 
-        async def unsubscribe(event):
-            if hass.data[DOMAIN][entry.entry_id]["events"]:
-                await hass.data[DOMAIN][entry.entry_id]["events"].async_stop()
+        async def async_stop(event):
+            try:
+                await async_stop_onvif(entry_data)
+            finally:
+                await _close_controllers(hass, entry.entry_id, entry_data)
 
-        hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, unsubscribe)
-        hass.bus.async_listen_once(
-            EVENT_HOMEASSISTANT_STOP,
-            lambda event: hass.add_job(_close_controllers, hass, entry.entry_id),
+        entry.async_on_unload(
+            hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, async_stop)
         )
 
         # Start scanning without waiting for HA startup and the next polling update.
         device = hass.data[DOMAIN][entry.entry_id]
-        entry.async_on_unload(device["update_listener"])
         await cleanupThumbnailCache(hass, entry)
         entry.async_on_unload(
             async_track_time_interval(

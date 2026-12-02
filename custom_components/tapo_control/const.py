@@ -64,6 +64,8 @@ CONF_SKIP_RTSP = "skip_rtsp"
 CONF_TRANSPORT_METHOD = "transport_method"
 
 ENABLE_MOTION_SENSOR = "enable_motion_sensor"
+EVENT_ONVIF = f"{DOMAIN}_onvif_event"
+SIGNAL_ONVIF_EVENTS = f"{DOMAIN}_onvif_events_{{}}"
 ENABLE_MEDIA_SYNC = "enable_media_sync"
 
 IS_KLAP_DEVICE = "is_klap_device"

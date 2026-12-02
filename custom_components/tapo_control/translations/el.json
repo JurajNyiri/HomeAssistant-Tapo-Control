@@ -61,7 +61,7 @@
       },
       "other_options": {
         "data": {
-          "enable_motion_sensor": "Ενεργοποίηση αισθητήρα κίνησης",
+          "enable_motion_sensor": "Ενεργοποίηση συμβάντων ανίχνευσης ONVIF",
           "enable_webhooks": "Ενεργοποίηση webhooks",
           "enable_time_sync": "Αυτόματος συγχρονισμός ώρας",
           "enable_sound_detection": "Ενεργοποίηση ορίου ανίχνευσης ήχου (απαιτείται επανεκκίνηση)",
@@ -155,7 +155,7 @@
           "control_port": "Θύρα Ελέγχου",
           "username": "Όνομα Χρήστη",
           "password": "Κωδικός",
-          "enable_motion_sensor": "Ενεργοποίηση αισθητήρα κίνησης",
+          "enable_motion_sensor": "Ενεργοποίηση συμβάντων ανίχνευσης ONVIF",
           "enable_webhooks": "Ενεργοποίηση webhooks",
           "show_on_map": "Εμφάνιση κάμερας στον χάρτη",
           "cloud_password": "Κωδικός Cloud (Προαιρετικά)",
@@ -194,6 +194,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "onvif_connection": {
+        "name": "Σύνδεση ONVIF"
+      }
+    },
     "light": {
       "nightlight": {
         "name": "Φως νυκτός"

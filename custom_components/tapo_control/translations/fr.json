@@ -61,7 +61,7 @@
       },
       "other_options": {
         "data": {
-          "enable_motion_sensor": "Activer le détecteur de mouvement",
+          "enable_motion_sensor": "Activer les événements de détection ONVIF",
           "enable_webhooks": "Activer les webhooks",
           "enable_time_sync": "Synchroniser automatiquement l'heure",
           "enable_sound_detection": "Activer la détection du seuil sonore (redémarrage requis)",
@@ -155,7 +155,7 @@
           "control_port": "Port de contrôle",
           "username": "Nom d'utilisateur",
           "password": "Mot de passe",
-          "enable_motion_sensor": "Activer le détecteur de mouvement",
+          "enable_motion_sensor": "Activer les événements de détection ONVIF",
           "enable_webhooks": "Activer les webhooks",
           "show_on_map": "Afficher la caméra sur la carte",
           "cloud_password": "Mot de passe Cloud (facultatif)",
@@ -194,6 +194,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "onvif_connection": {
+        "name": "Connexion ONVIF"
+      }
+    },
     "light": {
       "nightlight": {
         "name": "Veilleuse"

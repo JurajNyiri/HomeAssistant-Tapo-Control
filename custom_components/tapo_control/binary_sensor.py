@@ -1,9 +1,8 @@
 import asyncio
-from typing import Optional
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.components.ffmpeg import DATA_FFMPEG
-from homeassistant.const import STATE_UNAVAILABLE
+from homeassistant.const import EntityCategory, STATE_UNAVAILABLE
 
 from homeassistant.components.binary_sensor import (
     BinarySensorEntity,
@@ -22,10 +21,10 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.util.enum import try_parse_enum
 from .const import (
-    BRAND,
     DOMAIN,
     LOGGER,
     ENABLE_SOUND_DETECTION,
@@ -34,6 +33,7 @@ from .const import (
     SOUND_DETECTION_PEAK,
     SOUND_DETECTION_DURATION,
     SOUND_DETECTION_RESET,
+    SIGNAL_ONVIF_EVENTS,
 )
 from .utils import build_device_info, getStreamSource
 from .tapo.entities import TapoBinarySensorEntity
@@ -214,9 +214,9 @@ async def async_setup_entry(hass, config_entry, async_add_entities):
     is_child_device = bool(entry.get("isChild"))
     device_ip = config_entry.data.get(CONF_IP_ADDRESS)
 
-    hass.data[DOMAIN][config_entry.entry_id]["eventsListener"] = EventsListener(
-        async_add_entities, hass, config_entry
-    )
+    if entry["onvifMotionEnabled"] and not (entry["isChild"] or entry["isParent"]):
+        async_setup_motion_sensors(hass, config_entry, entry, async_add_entities)
+        async_add_entities([TapoOnvifConnectionSensor(entry, config_entry.entry_id)])
 
     binarySensors = []
 
@@ -340,115 +340,136 @@ class TapoNoiseBinarySensor(TapoBinarySensorEntity):
             self._attr_state = STATE_UNAVAILABLE
 
 
-class EventsListener:
-    def __init__(self, async_add_entities, hass, config_entry):
-        LOGGER.debug("EventsListener init")
-        self.metaData = hass.data[DOMAIN][config_entry.entry_id]
-        self.async_add_entities = async_add_entities
+@callback
+def async_setup_motion_sensors(hass, config_entry, entry, async_add_entities):
+    """Restore known sensors and add new ones as Core parses their events."""
+    signal = SIGNAL_ONVIF_EVENTS.format(config_entry.entry_id)
+    registry = er.async_get(hass)
+    prefix = f"{config_entry.unique_id}_"
+    added_uids = set()
+    restored = []
+    for registered in er.async_entries_for_config_entry(
+        registry, config_entry.entry_id
+    ):
+        if (
+            registered.domain != "binary_sensor"
+            or registered.platform != DOMAIN
+            or not registered.unique_id.startswith(prefix)
+        ):
+            continue
+        added_uids.add(registered.unique_id)
+        restored.append(
+            TapoMotionSensor(registered.unique_id, entry, signal, registered=registered)
+        )
+    if restored:
+        async_add_entities(restored)
 
-    def createBinarySensor(self):
-        LOGGER.debug("Creating binary sensor entity.")
+    @callback
+    def async_check_entities():
+        if not (events := entry["events"]):
+            return
+        new_entities = []
+        for event in events.get_platform("binary_sensor"):
+            if event.uid not in added_uids:
+                added_uids.add(event.uid)
+                new_entities.append(
+                    TapoMotionSensor(event.uid, entry, signal, event=event)
+                )
+        if new_entities:
+            async_add_entities(new_entities)
 
-        events = self.metaData["events"]
-        name = self.metaData["name"]
-        camData = self.metaData["camData"]
-        entities = {}
-        if camData:
-            entities = {
-                event.uid: TapoMotionSensor(event.uid, events, name, camData)
-                for event in events.get_platform("binary_sensor")
-            }
-            self.async_add_entities(entities.values())
-        uids_by_platform = events.get_uids_by_platform("binary_sensor")
-
-        @callback
-        def async_check_entities():
-            LOGGER.debug("async_check_entities")
-            nonlocal uids_by_platform
-            if not (missing := uids_by_platform.difference(entities)):
-                return
-            currentCamData = self.metaData["camData"]
-            if not currentCamData:
-                LOGGER.debug("async_check_entities - camData not ready; will retry")
-                return
-            new_entities: dict[str, TapoMotionSensor] = {
-                uid: TapoMotionSensor(uid, events, name, currentCamData)
-                for uid in missing
-            }
-            LOGGER.debug("async_check_entities2")
-            if new_entities:
-                LOGGER.debug("async_check_entities3")
-                entities.update(new_entities)
-                self.async_add_entities(new_entities.values())
-
-        events.async_add_listener(async_check_entities)
+    config_entry.async_on_unload(
+        async_dispatcher_connect(hass, signal, async_check_entities)
+    )
+    async_check_entities()
 
 
 class TapoMotionSensor(BinarySensorEntity):
-    def __init__(self, uid, events, name, camData):
-        LOGGER.debug("TapoMotionSensor - init - start")
+    """A binary sensor backed by the latest ONVIF state."""
+
+    _attr_should_poll = False
+
+    def __init__(self, uid, entry, signal, *, event=None, registered=None):
         self._attr_unique_id = uid
-        self._name = name
-        self._attributes = camData["basic_info"]
-        self._attr_device_class = BinarySensorDeviceClass.MOTION
-        self.uid = uid
-        self.events = events
-        event = events.get_uid(uid)
-
-        self._attr_device_class = try_parse_enum(
-            BinarySensorDeviceClass, event.device_class
-        )
-        self._attr_entity_category = event.entity_category
-        self._attr_entity_registry_enabled_default = event.entity_enabled
-        self._attr_name = f"{self._name} {event.name}"
-        self._attr_is_on = event.value
-        self._attr_device_class = event.device_class
-        self._attr_enabled = event.entity_enabled
-        BinarySensorEntity.__init__(self)
-        LOGGER.debug("TapoMotionSensor - init - end")
+        self._entry = entry
+        self._signal = signal
+        self._attr_device_info = build_device_info(entry["camData"]["basic_info"])
+        if registered is not None:
+            self._attr_name = registered.original_name
+            self._attr_device_class = try_parse_enum(
+                BinarySensorDeviceClass, registered.original_device_class
+            )
+            self._attr_entity_category = registered.entity_category
+        else:
+            self._attr_name = f"{entry['name']} {event.name}"
+            self._attr_device_class = try_parse_enum(
+                BinarySensorDeviceClass, event.device_class
+            )
+            self._attr_entity_category = event.entity_category
+            self._attr_entity_registry_enabled_default = event.entity_enabled
 
     @property
-    def is_on(self) -> bool:
-        """Return true if the binary sensor is on."""
-        if (event := self.events.get_uid(self._attr_unique_id)) is not None:
+    def available(self) -> bool:
+        """Wait for a state from the active ONVIF subscription."""
+        return self.is_on is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        if (events := self._entry["events"]) and (
+            event := events.get_uid(self._attr_unique_id)
+        ) is not None:
             return event.value
-        return self._attr_is_on
-
-    @property
-    def name(self) -> str:
-        return self._attr_name
-
-    @property
-    def device_class(self) -> Optional[str]:
-        if (event := self.events.get_uid(self._attr_unique_id)) is not None:
-            return event.device_class
-        return self._attr_device_class
-
-    @property
-    def unique_id(self) -> str:
-        return self.uid
-
-    @property
-    def entity_registry_enabled_default(self) -> bool:
-        if (event := self.events.get_uid(self._attr_unique_id)) is not None:
-            return event.entity_enabled
-        return self._attr_enabled
-
-    @property
-    def should_poll(self) -> bool:
-        return False
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        return build_device_info(self._attributes)
-
-    @property
-    def model(self):
-        return self._attributes["device_model"]
-
-    @property
-    def brand(self):
-        return BRAND
+        return None
 
     async def async_added_to_hass(self):
-        self.async_on_remove(self.events.async_add_listener(self.async_write_ha_state))
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, self._signal, self.async_write_ha_state)
+        )
+
+
+class TapoOnvifConnectionSensor(BinarySensorEntity):
+    """Report the health of the camera's ONVIF event subscription."""
+
+    _attr_device_class = BinarySensorDeviceClass.CONNECTIVITY
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_has_entity_name = True
+    _attr_should_poll = False
+    _attr_translation_key = "onvif_connection"
+
+    def __init__(self, entry, entry_id: str):
+        self._entry = entry
+        self._signal = SIGNAL_ONVIF_EVENTS.format(entry_id)
+        self._attr_unique_id = f"{entry_id}_onvif_connection"
+        self._attr_device_info = build_device_info(entry["camData"]["basic_info"])
+
+    @property
+    def is_on(self) -> bool | None:
+        events = self._entry["events"]
+        return events.connection_state if events else False
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        events = self._entry["events"]
+        pullpoint = events.pullpoint_manager.state.name.lower() if events else None
+        webhook = events.webhook_manager.state.name.lower() if events else None
+        error = self._entry["onvifError"]
+        if events:
+            error = events.transport_error or (
+                "subscription_lost" if events.subscription_lost else error
+            )
+        return {
+            "camera_discovered": bool(self._entry["eventsDevice"]),
+            "transport": events.transport if events else None,
+            "pullpoint_state": pullpoint,
+            "webhook_state": webhook,
+            "last_response": (
+                events.last_response.isoformat() if events and events.last_response else None
+            ),
+            "last_notification": events.last_notification if events else None,
+            "last_error": error,
+        }
+
+    async def async_added_to_hass(self):
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, self._signal, self.async_write_ha_state)
+        )

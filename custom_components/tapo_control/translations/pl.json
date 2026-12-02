@@ -61,7 +61,7 @@
       },
       "other_options": {
         "data": {
-          "enable_motion_sensor": "Włącz sensor ruchu",
+          "enable_motion_sensor": "Włącz zdarzenia wykrywania ONVIF",
           "enable_webhooks": "Włącz webhooki",
           "enable_time_sync": "Automatyczna synchronizacja czasu",
           "enable_sound_detection": "Włącz detekcję dźwięku (wymagany restart)",
@@ -158,7 +158,7 @@
           "control_port": "Port sterowania",
           "username": "Nazwa użytkownika",
           "password": "Hasło",
-          "enable_motion_sensor": "Włącz sensor ruchu",
+          "enable_motion_sensor": "Włącz zdarzenia wykrywania ONVIF",
           "enable_webhooks": "Włącz webhooki",
           "show_on_map": "Pokaż kamerę na mapie",
           "cloud_password": "Hasło do chmury (opcjonalnie)",
@@ -197,6 +197,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "onvif_connection": {
+        "name": "Połączenie ONVIF"
+      }
+    },
     "light": {
       "nightlight": {
         "name": "Lampka nocna"

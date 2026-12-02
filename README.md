@@ -43,7 +43,7 @@ Cameras and Doorbells:
 - TCP/443 - HTTPS for control of the camera ([services](https://github.com/JurajNyiri/HomeAssistant-Tapo-Control#quick-start))
 - TCP/8800 - Proprietary protocol for video streaming and recordings downloads (if available on device)
 - TCP/554 - RTSP to fetch video stream from the camera (if available on device)
-- TCP/2020 - ONVIF to track detected movement via a binary sensor (if available on device)
+- TCP/2020 - ONVIF detection events (if available on the device)
 - UDP/20005 (broadcast) for doorbell press event on standalone doorbell, or hub for a doorbell
 
 **These are not WAN ports, _DO NOT_ OPEN WAN PORTS VIA PORT FORWARDING. You might need to open (v)lan ports _only_ if you know what all of this means.**
@@ -79,7 +79,7 @@ This custom component creates:
 Doorbells, Cameras (for each lens, if supported):
 
 - HD and SD camera entities using RTSP or the TP-Link proprietary protocol (Direct). See the [streaming FAQ](#troubleshooting--faq) for playback options.
-- Binary sensor for motion after the motion is detected for the first time and a binary sensor for doorbell press
+- Binary sensors for ONVIF detections reported by the camera, plus a binary sensor for doorbell press
 - Light entity, if the camera supports a floodlight switch and nightlight light entity with on/off and brightness control
 - Media player entity, if the camera has a built-in music player (e.g. C840): play/pause, previous/next track, track selection, repeat (song or playlist) and volume
 - Speaker media player for playing audio and TTS on cameras with a speaker and a configured Cloud Password
@@ -161,6 +161,29 @@ target:
 data:
   media_content_id: media-source://media_source/local/sound.mp3
   media_content_type: audio/mpeg
+```
+
+## ONVIF detection events
+
+Turn on **Enable ONVIF detection events** in the integration options. Detection sensors appear when the camera first reports their state and keep their entity IDs on reload. **ONVIF connection** shows Connected after a successful PullPoint response or a received webhook. **Last notification** shows when the camera last sent an event.
+
+To see what your camera sends, listen for `tapo_control_onvif_event` in **Developer tools → Events** and trigger a detection. Use the `entry_id`, `topic`, and detection field from the event in your automation. Filtering for `operation: Changed` skips startup reports. If your camera omits `operation`, leave that filter out.
+
+```yaml
+alias: Tapo person detected
+triggers:
+  - trigger: event
+    event_type: tapo_control_onvif_event
+    event_data:
+      entry_id: YOUR_CAMERA_ENTRY_ID
+      topic: tns1:RuleEngine/PeopleDetector/People
+      operation: Changed
+      data:
+        IsPeople: "true"
+actions:
+  - action: persistent_notification.create
+    data:
+      message: Person detected.
 ```
 
 ## Sound Detection
@@ -296,9 +319,9 @@ Supported keys are `-loglevel`, `-probesize`, `-analyzeduration`, `-frames:v`, `
 
 </details>
 <details>
-  <summary>Binary sensor for motion doesn't show up or work</summary>
+  <summary>ONVIF detection sensor doesn't show up or work</summary>
 
-Motion sensor is added only after a motion is detected for the first time.
+Check that **Enable ONVIF detection events** is on. If a sensor is missing, [listen for its notification](#onvif-detection-events) while you trigger the detection.
 
 It also requires ONVIF support on the device. If the device is not exposing Onvif interface (most likely if it is battery or solar powered), motion events will not work.
 

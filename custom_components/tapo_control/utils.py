@@ -20,6 +20,7 @@ from functools import partial
 from contextlib import aclosing
 from bisect import bisect_left
 from homeassistant.helpers.event import async_track_time_interval
+from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.core import HomeAssistant
 from homeassistant.config_entries import ConfigEntry
 from pytapo.media_stream.downloader import Downloader
@@ -27,19 +28,16 @@ from pytapo.media_stream.snapshot import getRecordingSnapshots
 from homeassistant.components.media_source.error import Unresolvable
 
 from haffmpeg.tools import IMAGE_JPEG, ImageFrame
-from onvif import ONVIFCamera
+from aiohttp import ClientError
+from onvif.exceptions import ONVIFError
 from pytapo import Tapo
 from yarl import URL
+from zeep.exceptions import Fault, TransportError
 from homeassistant.helpers.network import NoURLAvailableError, get_url
 
 from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.components.ffmpeg import DATA_FFMPEG
 
-try:
-    # Home Assistant moved EventManager from `event` to `event_manager` in 2026.5.
-    from homeassistant.components.onvif.event_manager import EventManager
-except ModuleNotFoundError:
-    from homeassistant.components.onvif.event import EventManager
 from homeassistant.const import (
     CONF_IP_ADDRESS,
     CONF_USERNAME,
@@ -54,13 +52,11 @@ from .const import (
     CONTROL_PORT,
     DOMAIN_CONFIG,
     ENABLE_MEDIA_SYNC,
-    ENABLE_MOTION_SENSOR,
     DOMAIN,
     ENABLE_WEBHOOKS,
     HOT_DIR_DELETE_TIME,
     LOGGER,
     CLOUD_PASSWORD,
-    ENABLE_TIME_SYNC,
     CUSTOM_STREAM_OPTIONS,
     CONF_RTSP_TRANSPORT,
     MEDIA_SYNC_COLD_STORAGE_PATH,
@@ -71,9 +67,11 @@ from .const import (
     TIME_SYNC_DST,
     TIME_SYNC_NDST,
     TPLINK_DOMAIN,
+    SIGNAL_ONVIF_EVENTS,
     UPDATE_INTERVAL_BATTERY,
     UPDATE_INTERVAL_BATTERY_DEFAULT,
 )
+from .onvif_events import TapoEventManager, TapoOnvifCamera
 
 UUID = uuid.uuid4().hex
 ALARM_CONFIG_TYPES = ("getAlarm", "getAlarmConfig", "getAlertConfig")
@@ -1496,12 +1494,13 @@ def result_has_error(result):
         return True
 
 
-async def initOnvifEvents(hass, host, username, password):
-    device = ONVIFCamera(
+async def initOnvifEvents(hass, config_entry, entry_data):
+    host = config_entry.data[CONF_IP_ADDRESS]
+    device = TapoOnvifCamera(
         host,
         2020,
-        username,
-        password,
+        config_entry.data[CONF_USERNAME],
+        config_entry.data[CONF_PASSWORD],
         f"{os.path.dirname(onvif.__file__)}/wsdl/",
         no_cache=True,
     )
@@ -1521,7 +1520,9 @@ async def initOnvifEvents(hass, host, username, password):
         if "Manufacturer" not in device_info:
             raise Exception("ONVIF device information is missing Manufacturer.")
 
-        return {"device": device, "device_mgmt": device_mgmt}
+        entry_data["eventsDevice"] = device
+        entry_data["onvifManagement"] = device_mgmt
+        entry_data["onvifError"] = None
     except Exception as e:
         LOGGER.error(
             "[initOnvifEvents] Initiating ONVIF connection to %s:2020 failed: %s",
@@ -1537,8 +1538,11 @@ async def initOnvifEvents(hass, host, username, password):
             e,
             exc_info=True,
         )
-
-    return False
+        entry_data["onvifError"] = f"{stage}: {type(e).__name__}"
+        async_dispatcher_send(hass, SIGNAL_ONVIF_EVENTS.format(config_entry.entry_id))
+    finally:
+        if entry_data["eventsDevice"] is not device:
+            await device.close()
 
 
 def tryParseInt(value):
@@ -2694,7 +2698,7 @@ def convert_to_timestamp(date_string):
 async def update_listener(hass, entry):
     """Handle options update."""
     entryData = hass.data.get(DOMAIN, {}).get(entry.entry_id)
-    if entryData is None:
+    if not entryData or entryData.get("unloading"):
         return
     mediaOptions = {
         MEDIA_SYNC_COLD_STORAGE_PATH: entry.data.get(MEDIA_SYNC_COLD_STORAGE_PATH, ""),
@@ -2712,8 +2716,6 @@ async def update_listener(hass, entry):
     controlPort = entry.data.get(CONTROL_PORT)
     username = entry.data.get(CONF_USERNAME)
     password = entry.data.get(CONF_PASSWORD)
-    motionSensor = entry.data.get(ENABLE_MOTION_SENSOR)
-    enableTimeSync = entry.data.get(ENABLE_TIME_SYNC)
     cloud_password = entry.data.get(CLOUD_PASSWORD)
     try:
         newUUID = hashlib.md5(
@@ -2775,20 +2777,6 @@ async def update_listener(hass, entry):
             entity._username = username
         if "_password" in entity:
             entity._password = password
-    if hass.data[DOMAIN][entry.entry_id]["events"]:
-        await hass.data[DOMAIN][entry.entry_id]["events"].async_stop()
-    if hass.data[DOMAIN][entry.entry_id]["motionSensorCreated"]:
-        await hass.config_entries.async_forward_entry_unload(entry, "binary_sensor")
-        hass.data[DOMAIN][entry.entry_id]["motionSensorCreated"] = False
-    if motionSensor or enableTimeSync:
-        onvifDevice = await initOnvifEvents(hass, host, username, password)
-        hass.data[DOMAIN][entry.entry_id]["eventsDevice"] = onvifDevice["device"]
-        hass.data[DOMAIN][entry.entry_id]["onvifManagement"] = onvifDevice[
-            "device_mgmt"
-        ]
-        if motionSensor:
-            await setupOnvif(hass, entry)
-
     # Ensure media sync settings (hours/enable) propagate immediately.
     if DOMAIN in hass.data and entry.entry_id in hass.data[DOMAIN]:
         now_ts = datetime.datetime.utcnow().timestamp()
@@ -2827,19 +2815,20 @@ async def getLatestFirmwareVersion(hass, config_entry, entry, controller):
 
 
 async def syncTime(hass, entry_id):
-    device_mgmt = hass.data[DOMAIN][entry_id]["onvifManagement"]
+    entry_data = hass.data[DOMAIN][entry_id]
+    device_mgmt = entry_data["onvifManagement"]
     if device_mgmt:
         LOGGER.debug(
             "Syncing time for "
-            + hass.data[DOMAIN][entry_id]["name"]
+            + entry_data["name"]
             + ", timezone offset is "
-            + str(hass.data[DOMAIN][entry_id]["timezoneOffset"])
+            + str(entry_data["timezoneOffset"])
             + "..."
         )
         isDST = dt_util.now().dst() != datetime.timedelta(0)
 
-        timeSyncDST = int(hass.data[DOMAIN][entry_id][TIME_SYNC_DST])
-        timeSyncNDST = int(hass.data[DOMAIN][entry_id][TIME_SYNC_NDST])
+        timeSyncDST = int(entry_data[TIME_SYNC_DST])
+        timeSyncNDST = int(entry_data[TIME_SYNC_NDST])
 
         LOGGER.debug("Is DST: " + str(isDST))
         LOGGER.debug("DST offset: " + str(timeSyncDST))
@@ -2867,111 +2856,121 @@ async def syncTime(hass, entry_id):
                 "Second": adjusted_time.second,
             },
         }
-        LOGGER.debug(
-            "Sending time parameters to " + hass.data[DOMAIN][entry_id]["name"] + ":"
-        )
+        LOGGER.debug("Sending time parameters to " + entry_data["name"] + ":")
         LOGGER.debug(time_params)
         await device_mgmt.SetSystemDateAndTime(time_params)
         LOGGER.debug(
             "Finished synchronizing time successfully. Setting last time sync to: "
             + str(now)
         )
-        hass.data[DOMAIN][entry_id]["lastTimeSync"] = now.timestamp()
+        entry_data["lastTimeSync"] = now.timestamp()
     else:
         LOGGER.warning(
             "Onvif has not been initialized yet, unable to synchronize time."
         )
 
 
-async def setupOnvif(hass, entry):
-    LOGGER.debug("setupOnvif - entry")
-    if hass.data[DOMAIN][entry.entry_id]["eventsDevice"]:
-        LOGGER.debug("Setting up onvif...")
-        hass.data[DOMAIN][entry.entry_id]["events"] = EventManager(
+async def setupOnvif(hass, entry, entry_data, motion_sensor):
+    """Share one ONVIF setup task per loaded entry."""
+    if entry_data.get("unloading") or (
+        entry_data["eventsDevice"] and (entry_data["eventsSetup"] or not motion_sensor)
+    ):
+        return
+
+    task = entry_data.get("onvifSetupTask")
+    if task is None or task.done():
+        task = entry.async_create_background_task(
             hass,
-            hass.data[DOMAIN][entry.entry_id]["eventsDevice"],
-            entry,
-            hass.data[DOMAIN][entry.entry_id]["name"],
+            _async_setup_onvif(hass, entry, entry_data, motion_sensor),
+            "tapo_onvif_setup",
         )
-
-        hass.data[DOMAIN][entry.entry_id]["eventsSetup"] = await setupEvents(
-            hass, entry
-        )
+        entry_data["onvifSetupTask"] = task
+    await asyncio.shield(task)
 
 
-async def setupEvents(hass, config_entry):
-    LOGGER.debug("setupEvents - entry")
-    shouldUseWebhooks = (
+async def _async_setup_onvif(hass, entry, entry_data, motion_sensor):
+    if not entry_data["eventsDevice"]:
+        await initOnvifEvents(hass, entry, entry_data)
+    if not entry_data["eventsDevice"] or not motion_sensor:
+        return
+
+    if not entry_data["events"]:
+        device = entry_data["eventsDevice"]
+        events = TapoEventManager(hass, device, entry, entry_data["name"])
+        device.pullpoint_result = events.async_pullpoint_result
+        entry_data["events"] = events
+    entry_data["eventsSetup"] = await setupEvents(hass, entry, entry_data)
+
+
+async def async_stop_onvif(entry_data):
+    """Cancel discovery and stop the subscription before closing its client."""
+    entry_data["unloading"] = True
+    if (task := entry_data.pop("onvifSetupTask", None)) and not task.done():
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    events = entry_data.get("events")
+    device = entry_data.get("eventsDevice")
+    entry_data.update(
+        events=False, eventsDevice=False, onvifManagement=False, eventsSetup=False
+    )
+    try:
+        if events:
+            async with asyncio.timeout(3):
+                await events.async_stop()
+    except (TimeoutError, ClientError, ONVIFError, Fault, TransportError) as err:
+        LOGGER.debug("Error stopping the ONVIF subscription: %s", type(err).__name__)
+    finally:
+        if device:
+            await device.close()
+
+
+async def setupEvents(hass, config_entry, entry_data):
+    if not (events := entry_data["events"]):
+        return False
+    if events.started:
+        return True
+
+    use_webhooks = (
         isUsingHTTPS(hass) is False and config_entry.data.get(ENABLE_WEBHOOKS) is True
     )
-    LOGGER.debug("Using HTTPS: " + str(isUsingHTTPS(hass)))
-    LOGGER.debug(
-        "Webhook enabled: " + str(config_entry.data.get(ENABLE_WEBHOOKS) is True)
-    )
-    LOGGER.debug("Using Webhooks: " + str(shouldUseWebhooks))
-    if (
-        hass.data[DOMAIN][config_entry.entry_id]["events"] is not False
-        and not hass.data[DOMAIN][config_entry.entry_id]["events"].started
-    ):
-        LOGGER.debug("Setting up events...")
-        events = hass.data[DOMAIN][config_entry.entry_id]["events"]
-        stage = "getting event capabilities"
-        try:
-            onvif_capabilities = await hass.data[DOMAIN][config_entry.entry_id][
-                "eventsDevice"
-            ].get_capabilities()
-            onvif_capabilities = onvif_capabilities or {}
-            pull_point_support = onvif_capabilities.get("Events", {}).get(
-                "WSPullPointSupport"
-            )
-            LOGGER.debug("WSPullPointSupport: %s", pull_point_support)
-            LOGGER.debug(
-                "Starting ONVIF events for %s: pullpoint=%s, webhooks=%s.",
-                config_entry.data.get(CONF_IP_ADDRESS),
-                pull_point_support is not False,
-                shouldUseWebhooks,
-            )
-            stage = "starting event subscriptions"
-            events_started = await events.async_start(
-                pull_point_support is not False, shouldUseWebhooks
-            )
-        except Exception as e:
-            LOGGER.debug(
-                "ONVIF events for %s failed while %s (%s): %r",
-                config_entry.data.get(CONF_IP_ADDRESS),
-                stage,
-                type(e).__name__,
-                e,
-                exc_info=True,
-            )
-            raise
-        if events_started:
-            LOGGER.debug(
-                "ONVIF events started for %s.", config_entry.data.get(CONF_IP_ADDRESS)
-            )
-            if not hass.data[DOMAIN][config_entry.entry_id]["motionSensorCreated"]:
-                hass.data[DOMAIN][config_entry.entry_id]["motionSensorCreated"] = True
-                if hass.data[DOMAIN][config_entry.entry_id]["eventsListener"]:
-                    hass.data[DOMAIN][config_entry.entry_id][
-                        "eventsListener"
-                    ].createBinarySensor()
-                else:
-                    LOGGER.error(
-                        "Trying to create motion sensor but motion listener not set up!"
-                    )
+    host = config_entry.data.get(CONF_IP_ADDRESS)
+    stage = "getting event capabilities"
+    error = "subscription_unavailable"
+    try:
+        capabilities = await entry_data["eventsDevice"].get_capabilities() or {}
+        pullpoint_support = (capabilities.get("Events") or {}).get("WSPullPointSupport")
+        use_pullpoint = pullpoint_support is not False
+        LOGGER.debug(
+            "Starting ONVIF events for %s: pullpoint=%s, webhooks=%s.",
+            host,
+            use_pullpoint,
+            use_webhooks,
+        )
+        stage = "starting event subscriptions"
+        started = await events.async_start(use_pullpoint, use_webhooks)
+    except Exception as err:
+        LOGGER.debug("ONVIF events for %s failed while %s.", host, stage, exc_info=True)
+        error = f"{stage}: {type(err).__name__}"
+        started = False
 
-                LOGGER.debug(
-                    "Binary sensor creation for motion has been forwarded to component."
-                )
-            return True
-        else:
-            LOGGER.debug(
-                "ONVIF events did not start for %s; subscription will be retried "
-                "during camera updates. Enable homeassistant.components.onvif "
-                "debug logging for subscription failure details.",
-                config_entry.data.get(CONF_IP_ADDRESS),
-            )
-            return False
+    if not started:
+        # Core leaves failed subscriptions in FAILED until they are stopped.
+        await events.async_stop()
+        events.async_mark_events_stale()
+        entry_data["onvifError"] = error
+        async_dispatcher_send(hass, SIGNAL_ONVIF_EVENTS.format(config_entry.entry_id))
+        LOGGER.debug("ONVIF events for %s will be retried during camera updates.", host)
+        return False
+
+    entry_data["onvifError"] = None
+
+    def async_update_sensors():
+        async_dispatcher_send(hass, SIGNAL_ONVIF_EVENTS.format(config_entry.entry_id))
+
+    config_entry.async_on_unload(events.async_add_listener(async_update_sensors))
+    async_update_sensors()
+    return True
 
 
 def build_device_info(attributes: dict) -> DeviceInfo:

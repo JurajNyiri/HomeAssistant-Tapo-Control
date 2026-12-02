@@ -33,7 +33,7 @@
       },
       "other_options": {
         "data": {
-          "enable_motion_sensor": "Bewegungssensor aktivieren",
+          "enable_motion_sensor": "ONVIF-Erkennungsereignisse aktivieren",
           "enable_time_sync": "Zeit automatisch synchronisieren",
           "enable_sound_detection": "Geräuschsensor aktivieren (Neustart notwendig)",
           "sound_detection_peak": "[Geräuschsensor] Schwellenwert in dB (0 ist laut, -100 ist leise).",
@@ -83,7 +83,7 @@
           "ip_address": "IP Adresse",
           "username": "Benutzername",
           "password": "Passwort",
-          "enable_motion_sensor": "Bewegungssensor aktivieren",
+          "enable_motion_sensor": "ONVIF-Erkennungsereignisse aktivieren",
           "show_on_map": "Kamera auf der Karte anzeigen",
           "enable_sound_detection": "Geräuschsensor aktivieren (Neustart notwendig)",
           "cloud_password": "Tapo Cloud Passwort (optional)",
@@ -133,6 +133,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "onvif_connection": {
+        "name": "ONVIF-Verbindung"
+      }
+    },
     "light": {
       "nightlight": {
         "name": "Nachtlicht"
