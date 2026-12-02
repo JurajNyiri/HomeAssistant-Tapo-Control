@@ -732,8 +732,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 )
 
         async def async_update_data():
+            def entry_is_current():
+                return (
+                    not entry_data.get("unloading")
+                    and hass.data[DOMAIN].get(entry.entry_id) is entry_data
+                )
+
             LOGGER.debug("async_update_data - entry")
-            if entry_data.get("unloading"):
+            if not entry_is_current():
                 return
             tapoController = entry_data["controller"]
             ts = datetime.datetime.utcnow().timestamp()
@@ -767,7 +773,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 and tapoController.isKLAP is False
             ):
                 await setupOnvif(hass, entry, entry_data, motionSensor)
-                if entry_data.get("unloading"):
+                if not entry_is_current():
                     return
                 if (
                     enableTimeSync
@@ -777,39 +783,28 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                     try:
                         await syncTime(hass, entry.entry_id)
                     except Exception as e:
+                        if not entry_is_current():
+                            return
                         handleTimeSyncError(e)
                 ts = datetime.datetime.utcnow().timestamp()
-                if entry_data.get("unloading"):
+                if not entry_is_current():
                     return
 
-            if (
-                ts - hass.data[DOMAIN][entry.entry_id]["lastFirmwareCheck"]
-                > UPDATE_CHECK_PERIOD
-            ):
+            if ts - entry_data["lastFirmwareCheck"] > UPDATE_CHECK_PERIOD:
                 LOGGER.debug("Getting latest firmware...")
-                hass.data[DOMAIN][entry.entry_id]["latestFirmwareVersion"] = (
-                    await getLatestFirmwareVersion(
-                        hass,
-                        entry,
-                        hass.data[DOMAIN][entry.entry_id],
-                        tapoController,
+                for device in [entry_data, *entry_data["childDevices"]]:
+                    latest_firmware = await getLatestFirmwareVersion(
+                        hass, entry, entry_data, device["controller"]
                     )
-                )
-                LOGGER.debug(hass.data[DOMAIN][entry.entry_id]["latestFirmwareVersion"])
-                for childDevice in hass.data[DOMAIN][entry.entry_id]["childDevices"]:
-                    childDevice["latestFirmwareVersion"] = (
-                        await getLatestFirmwareVersion(
-                            hass,
-                            entry,
-                            hass.data[DOMAIN][entry.entry_id],
-                            childDevice["controller"],
-                        )
-                    )
+                    if not entry_is_current():
+                        return
+                    device["latestFirmwareVersion"] = latest_firmware
+                LOGGER.debug(entry_data["latestFirmwareVersion"])
 
             # cameras state
             LOGGER.debug("async_update_data - before someEntityEnabled check")
             someEntityEnabled = False
-            allEntities = getAllEntities(hass.data[DOMAIN][entry.entry_id])
+            allEntities = getAllEntities(entry_data)
             for entity in allEntities:
                 LOGGER.debug(entity["entity"])
                 if entity["entity"]._enabled:
@@ -817,13 +812,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                     someEntityEnabled = True
                     break
 
-            if (
-                someEntityEnabled
-                and hass.data[DOMAIN][entry.entry_id]["refreshEnabled"]
-            ):
+            if someEntityEnabled and entry_data["refreshEnabled"]:
                 # Update data for all controllers
                 updateDataForAllControllers = {}
-                for controller in hass.data[DOMAIN][entry.entry_id]["allControllers"]:
+                for controller in entry_data["allControllers"]:
                     controllerData = getDataForController(hass, entry, controller)
                     LOGGER.debug(
                         f"{controllerData['name']} running on battery: {controllerData['isRunningOnBattery']}"
@@ -845,6 +837,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                             updateDataForAllControllers[controller] = await getCamData(
                                 hass, controller, controllerData["chInfo"]
                             )
+                            if not entry_is_current():
+                                return
                             controllerData["isRunningOnBattery"] = isBatteryPowered(
                                 updateDataForAllControllers[controller]
                             )
@@ -853,6 +847,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                             )
                             controllerData["reauth_retries"] = 0
                         except Exception as e:
+                            if not entry_is_current():
+                                return
                             updateDataForAllControllers[controller] = False
                             if str(e) == "Invalid authentication data":
                                 if controllerData["reauth_retries"] < 3:
@@ -864,14 +860,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                             LOGGER.error(e)
 
                 if tapoController in updateDataForAllControllers:
-                    hass.data[DOMAIN][entry.entry_id]["camData"] = (
-                        updateDataForAllControllers[tapoController]
-                    )
+                    entry_data["camData"] = updateDataForAllControllers[tapoController]
 
                     LOGGER.debug("Updating entities...")
 
                     # Gather all entities, including of children devices
-                    allEntities = getAllEntities(hass.data[DOMAIN][entry.entry_id])
+                    allEntities = getAllEntities(entry_data)
 
                     for entity in allEntities:
                         if (
@@ -892,54 +886,45 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                             entity["entity"].async_schedule_update_ha_state(True)
                             # start noise detection
                             if (
-                                not hass.data[DOMAIN][entry.entry_id][
-                                    "noiseSensorStarted"
-                                ]
+                                not entry_data["noiseSensorStarted"]
                                 and entity["entity"]._is_noise_sensor
                                 and entity["entity"]._enable_sound_detection
                             ):
                                 await entity["entity"].startNoiseDetection()
+                                if not entry_is_current():
+                                    return
 
-                if ("updateEntity" in hass.data[DOMAIN][entry.entry_id]) and hass.data[
-                    DOMAIN
-                ][entry.entry_id]["updateEntity"]._enabled:
-                    hass.data[DOMAIN][entry.entry_id]["updateEntity"].updateTapo(
-                        camData
-                    )
-                    hass.data[DOMAIN][entry.entry_id][
-                        "updateEntity"
-                    ].async_schedule_update_ha_state(True)
+                if "updateEntity" in entry_data and entry_data["updateEntity"]._enabled:
+                    entry_data["updateEntity"].updateTapo(camData)
+                    entry_data["updateEntity"].async_schedule_update_ha_state(True)
 
             # media sync watchdog for main and child devices
-            await _check_media_sync_watchdog(hass.data[DOMAIN][entry.entry_id])
-            if hass.data[DOMAIN][entry.entry_id]["isParent"]:
-                for child in hass.data[DOMAIN][entry.entry_id]["childDevices"]:
+            await _check_media_sync_watchdog(entry_data)
+            if entry_data["isParent"]:
+                for child in entry_data["childDevices"]:
                     await _check_media_sync_watchdog(child)
 
-            if (
-                ts - hass.data[DOMAIN][entry.entry_id]["lastMediaCleanup"]
-                > MEDIA_CLEANUP_PERIOD
-            ):
+            if ts - entry_data["lastMediaCleanup"] > MEDIA_CLEANUP_PERIOD:
                 LOGGER.debug(
-                    "Initiating media cleanup for "
-                    + hass.data[DOMAIN][entry.entry_id]["name"]
-                    + "..."
+                    "Initiating media cleanup for %s...", entry_data["name"]
                 )
-                await mediaCleanup(hass, entry, hass.data[DOMAIN][entry.entry_id])
-            if hass.data[DOMAIN][entry.entry_id]["isParent"]:
-                for child in hass.data[DOMAIN][entry.entry_id]["childDevices"]:
+                await mediaCleanup(hass, entry, entry_data)
+                if not entry_is_current():
+                    return
+            if entry_data["isParent"]:
+                for child in entry_data["childDevices"]:
                     if ts - child["lastMediaCleanup"] > MEDIA_CLEANUP_PERIOD:
                         LOGGER.debug(
                             "Initiating media cleanup for " + child["name"] + "..."
                         )
                         await mediaCleanup(hass, entry, child)
+                        if not entry_is_current():
+                            return
 
             if hass.is_running:
-                await scheduleAll(
-                    hass, hass.data[DOMAIN][entry.entry_id], entry, mediaSync
-                )
-                if hass.data[DOMAIN][entry.entry_id]["isParent"]:
-                    for child in hass.data[DOMAIN][entry.entry_id]["childDevices"]:
+                await scheduleAll(hass, entry_data, entry, mediaSync)
+                if entry_data["isParent"]:
+                    for child in entry_data["childDevices"]:
                         await scheduleAll(hass, child, entry, mediaSync)
 
         LOGGER.debug("Setting up data update coordinator.")
