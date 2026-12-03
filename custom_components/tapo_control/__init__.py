@@ -113,6 +113,9 @@ from datetime import timedelta
 
 from .utils import getColdFiles, getRecording
 from .migrations.v27_onvif_unique_ids import async_migrate_onvif_unique_ids
+from .migrations.v29_onvif_duplicate_entities import (
+    async_detach_duplicate_onvif_entities,
+)
 
 
 async def async_setup(hass: HomeAssistant, config: dict):
@@ -515,6 +518,10 @@ async def async_migrate_entry(hass, config_entry: ConfigEntry):
             ONVIF_TRANSPORT_AUTO if use_webhooks else ONVIF_TRANSPORT_PULLPOINT,
         )
         hass.config_entries.async_update_entry(config_entry, data=new, version=28)
+
+    if config_entry.version == 28:
+        await async_detach_duplicate_onvif_entities(hass, config_entry)
+        hass.config_entries.async_update_entry(config_entry, version=29)
 
     LOGGER.info("Migration to version %s successful", config_entry.version)
 
