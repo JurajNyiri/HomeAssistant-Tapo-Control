@@ -1031,9 +1031,16 @@ class TapoDirectCamEntity(TapoCamEntity):
         return self._HAstream
 
     def _on_stream_state(self):
-        if self._enabled and not self._HAstream.available:
-            LOGGER.debug("%s: HA stream unavailable: restarting", self.entity_id)
-            asyncio.create_task(self._ensure_av_pipe(newStream=True))
+        if not self._enabled or self._HAstream.available:
+            return
+        # Only restart while a viewer is still active. Restarting an idle stream
+        # overrides HA's idle shutdown and keeps battery cameras awake.
+        outputs = self._HAstream.outputs()
+        if not outputs or all(output.idle for output in outputs.values()):
+            LOGGER.debug("%s: HA stream unavailable and idle: not restarting", self.entity_id)
+            return
+        LOGGER.debug("%s: HA stream unavailable: restarting", self.entity_id)
+        asyncio.create_task(self._ensure_av_pipe(newStream=True))
 
 
 class TapoNativeRTSPCamEntity(TapoNativeWebRTC, TapoRTSPCamEntity):
