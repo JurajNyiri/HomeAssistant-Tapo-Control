@@ -8,7 +8,7 @@
   ],
   "version": "7.3.13",
   "requirements": [
-    "pytapo==3.4.43",
+    "pytapo==3.4.45",
     "python-kasa[speedups]>=0.10.2"
   ],
   "dependencies": [
