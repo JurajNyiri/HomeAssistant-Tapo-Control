@@ -113,6 +113,12 @@ from datetime import timedelta
 
 from .utils import getColdFiles, getRecording
 
+# A firmware update can switch the camera to another login method, which the
+# controller only detects when it is created. Before asking for new
+# credentials, reload the entry once per this many seconds.
+AUTH_RELOAD_INTERVAL = 3600
+_lastAuthReload: dict[str, float] = {}
+
 
 async def async_setup(hass: HomeAssistant, config: dict):
     """Set up the Tapo: Cameras Control component from YAML."""
@@ -919,6 +925,21 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                             if str(e) == "Invalid authentication data":
                                 if controllerData["reauth_retries"] < 3:
                                     controllerData["reauth_retries"] += 1
+                                    raise e
+                                elif (
+                                    ts - _lastAuthReload.get(entry.entry_id, 0)
+                                    > AUTH_RELOAD_INTERVAL
+                                ):
+                                    # Setup creates new controllers and raises
+                                    # ConfigEntryAuthFailed if the login still fails.
+                                    _lastAuthReload[entry.entry_id] = ts
+                                    LOGGER.warning(
+                                        "Authentication to %s failed repeatedly, reloading to log in again.",
+                                        host,
+                                    )
+                                    hass.config_entries.async_schedule_reload(
+                                        entry.entry_id
+                                    )
                                     raise e
                                 else:
                                     controllerData["refreshEnabled"] = False
