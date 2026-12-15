@@ -6,9 +6,9 @@
   "codeowners": [
     "@JurajNyiri"
   ],
-  "version": "7.4.0-rc2",
+  "version": "7.4.0-rc3",
   "requirements": [
-    "pytapo==3.4.43",
+    "pytapo==3.4.45",
     "python-kasa[speedups]>=0.10.2"
   ],
   "dependencies": [
