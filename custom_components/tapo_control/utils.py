@@ -303,7 +303,10 @@ def getColdDirPathForEntry(hass: HomeAssistant, entry_id: str):
 
 
 def getHotDirPathForEntry(hass: HomeAssistant, entry_id: str):
-    if hass.data[DOMAIN][entry_id]["mediaSyncHotDir"] is not False:
+    if (
+        entry_id in hass.data[DOMAIN]
+        and hass.data[DOMAIN][entry_id]["mediaSyncHotDir"] is not False
+    ):
         return hass.data[DOMAIN][entry_id]["mediaSyncHotDir"].rstrip("/")
 
     hotDirPath = os.path.join(getDataPath(), f"www/{DOMAIN}/{entry_id}/")
