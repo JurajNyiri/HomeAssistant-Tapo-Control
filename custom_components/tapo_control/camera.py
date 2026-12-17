@@ -138,7 +138,7 @@ async def async_setup_entry(
         await async_process_requirements(
             hass,
             DOMAIN,
-            ["aiortc==1.16.0", "go2rtc-client==0.4.0"],
+            ["aiortc==1.17.2", "go2rtc-client==0.4.0"],
             is_built_in=False,
         )
         # Register the playback session before the browser can send trickled ICE.
