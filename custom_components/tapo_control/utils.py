@@ -147,6 +147,35 @@ def getStreamSource(entry, stream):
     return streamURL
 
 
+def redactStreamSource(stream_url: str) -> str:
+    """Mask embedded credentials in a stream URL before logging."""
+    try:
+        parts = urllib.parse.urlsplit(stream_url)
+    except ValueError:
+        return "[REDACTED_STREAM_URL]"
+    if "@" not in parts.netloc:
+        if not parts.netloc and "://" in stream_url and "@" in stream_url:
+            return "[REDACTED_STREAM_URL]"
+        return stream_url
+    userinfo, hostinfo = parts.netloc.rsplit("@", 1)
+    if ":" in userinfo:
+        user, password = userinfo.split(":", 1)
+        redacted_user = "HIDDEN_USERNAME" if user else ""
+        redacted_password = "HIDDEN_PASSWORD" if password else ""
+        redacted_userinfo = f"{redacted_user}:{redacted_password}"
+    else:
+        redacted_userinfo = "HIDDEN_USERNAME" if userinfo else ""
+    return urllib.parse.urlunsplit(
+        (
+            parts.scheme,
+            f"{redacted_userinfo}@{hostinfo}",
+            parts.path,
+            parts.query,
+            parts.fragment,
+        )
+    )
+
+
 def pytapoLog(msg):
     LOGGER.debug(f"[pytapo] {msg}")
 
@@ -1454,11 +1483,7 @@ async def isRtspStreamWorking(
     auth = f"{username}:{password}@" if username or password else ""
     streaming_url = f"rtsp://{auth}{host}:554/{stream_path}"
 
-    safe_streaming_url = streaming_url
-    if username:
-        safe_streaming_url = safe_streaming_url.replace(username, "HIDDEN_USERNAME")
-    if password:
-        safe_streaming_url = safe_streaming_url.replace(password, "HIDDEN_PASSWORD")
+    safe_streaming_url = redactStreamSource(streaming_url)
 
     LOGGER.debug(
         "[isRtspStreamWorking][%s] Getting image from %s.",
