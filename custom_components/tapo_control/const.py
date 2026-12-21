@@ -9,7 +9,7 @@ from homeassistant.helpers import config_validation as cv
 TPLINK_DOMAIN = "tplink"
 
 CONTROL_PORT = "control_port"
-PYTAPO_REQUIRED_VERSION = "3.4.45"
+PYTAPO_REQUIRED_VERSION = "3.4.46"
 DOMAIN = "tapo_control"
 DOMAIN_CONFIG = DOMAIN + "_config"
 BRAND = "TP-Link"
@@ -64,6 +64,12 @@ CONF_SKIP_RTSP = "skip_rtsp"
 CONF_TRANSPORT_METHOD = "transport_method"
 
 ENABLE_MOTION_SENSOR = "enable_motion_sensor"
+CONF_ONVIF_TRANSPORT = "onvif_transport"
+ONVIF_TRANSPORT_AUTO = "auto"
+ONVIF_TRANSPORT_WEBHOOKS = "webhooks"
+ONVIF_TRANSPORT_PULLPOINT = "pullpoint"
+EVENT_ONVIF = f"{DOMAIN}_onvif_event"
+SIGNAL_ONVIF_EVENTS = f"{DOMAIN}_onvif_events_{{}}"
 ENABLE_MEDIA_SYNC = "enable_media_sync"
 
 IS_KLAP_DEVICE = "is_klap_device"
@@ -94,8 +100,8 @@ RTSP_TRANS_PROTOCOLS = ["tcp", "udp", "udp_multicast", "http"]
 MEDIA_VIEW_DAYS_ORDER_OPTIONS = ["Ascending", "Descending"]
 MEDIA_VIEW_RECORDINGS_ORDER_OPTIONS = ["Ascending", "Descending"]
 
+# Legacy keys retained for migrations.
 ENABLE_WEBHOOKS = "enable_webhooks"
-# Legacy key retained for migrations.
 ENABLE_STREAM = "enable_stream"
 ENABLE_SOUND_DETECTION = "enable_sound_detection"
 SOUND_DETECTION_PEAK = "sound_detection_peak"

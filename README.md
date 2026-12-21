@@ -43,7 +43,7 @@ Cameras and Doorbells:
 - TCP/443 - HTTPS for control of the camera ([services](https://github.com/JurajNyiri/HomeAssistant-Tapo-Control#quick-start))
 - TCP/8800 - Proprietary protocol for video streaming and recordings downloads (if available on device)
 - TCP/554 - RTSP to fetch video stream from the camera (if available on device)
-- TCP/2020 - ONVIF to track detected movement via a binary sensor (if available on device)
+- TCP/2020 - ONVIF detection events (if available on the device)
 - UDP/20005 (broadcast) for doorbell press event on standalone doorbell, or hub for a doorbell
 
 **These are not WAN ports, _DO NOT_ OPEN WAN PORTS VIA PORT FORWARDING. You might need to open (v)lan ports _only_ if you know what all of this means.**
@@ -79,7 +79,7 @@ This custom component creates:
 Doorbells, Cameras (for each lens, if supported):
 
 - HD and SD camera entities using RTSP or the TP-Link proprietary protocol (Direct). See the [streaming FAQ](#troubleshooting--faq) for playback options.
-- Binary sensor for motion after the motion is detected for the first time and a binary sensor for doorbell press
+- Binary sensors for ONVIF detections reported by the camera, plus a binary sensor for doorbell press
 - Light entity, if the camera supports a floodlight switch and nightlight light entity with on/off and brightness control
 - Media player entity, if the camera has a built-in music player (e.g. C840): play/pause, previous/next track, track selection, repeat (song or playlist) and volume
 - Speaker media player for playing audio and TTS on cameras with a speaker and a configured Cloud Password
@@ -161,6 +161,30 @@ target:
 data:
   media_content_id: media-source://media_source/local/sound.mp3
   media_content_type: audio/mpeg
+```
+
+## ONVIF detection events
+
+Turn on **Enable ONVIF detection events** in the integration options. Advertised on/off sensors appear automatically. Other sensors appear with their first event. With an active subscription, sensors show **Unknown** until the camera reports a value. Open **ONVIF connection** for the connection status, advertised topics, and last response.
+
+See [ONVIF event transport](docs/onvif-event-transport.md) for Auto, Webhooks, and PullPoint.
+
+To see what your camera sends, listen for `tapo_control_onvif_event` in **Developer tools → Events** and trigger a detection. Use the `entry_id`, `topic`, and detection field from the event in your automation. Some cameras label live reports `Initialized`, so check what yours sends before filtering by `operation`.
+
+```yaml
+alias: Tapo person detected
+triggers:
+  - trigger: event
+    event_type: tapo_control_onvif_event
+    event_data:
+      entry_id: YOUR_CAMERA_ENTRY_ID
+      topic: tns1:RuleEngine/PeopleDetector/People
+      data:
+        IsPeople: "true"
+actions:
+  - action: persistent_notification.create
+    data:
+      message: Person detected.
 ```
 
 ## Sound Detection
@@ -296,9 +320,9 @@ Supported keys are `-loglevel`, `-probesize`, `-analyzeduration`, `-frames:v`, `
 
 </details>
 <details>
-  <summary>Binary sensor for motion doesn't show up or work</summary>
+  <summary>ONVIF detection sensor doesn't show up or work</summary>
 
-Motion sensor is added only after a motion is detected for the first time.
+Check that **Enable ONVIF detection events** is on. If a sensor is missing, [listen for its notification](#onvif-detection-events) while you trigger the detection.
 
 It also requires ONVIF support on the device. If the device is not exposing Onvif interface (most likely if it is battery or solar powered), motion events will not work.
 
@@ -314,16 +338,13 @@ logger:
 - Make sure the camera has motion detection turned on
 - Make sure the camera has privacy mode turned off
 - Make sure the camera can see you and your movement
-- If you have webhooks enabled, and your Home Assistant internal URL is reachable on HTTP, make sure camera can reach it.
-- Make sure you have correct IP set for Home Assistant. Turn on Advanced Mode under `/profile`. Go to `/config/network` and under `Network Adapter` verify correct IP is shown for the device. If it is not correct, under `Home Assistant URL` uncheck `Automatic` next to `Local Network` and set it to `http://<some IP address>:8123`. **DO NOT USE HTTPS**.
-- Certain camera firmwares have pullpoint broken, with only webhooks working. If you are not able to run webhooks because of above (https, or vlan setup), binary sensor will never show up.
+- Check the [ONVIF event transport](docs/onvif-event-transport.md) and the camera's **ONVIF connection** diagnostic.
 - Try walking in front of the camera
 - If above didn't work, restart the camera and try again
 
 Also make sure that:
 
-- binary sensor is not disabled via entity, check .storage/core.entity_registry for disabled entities, look for "disabled_by": "user" on platform "tapo_control". If it is, remove the whole entity or change to "disabled_by": null, and restart HASS.
-- binary sensor is enabled in tapo integration options
+- The binary sensor is enabled on the camera's device page in Home Assistant. Include disabled entities when searching for it.
 - onvif port 2020 on camera is opened
 - onvif on camera is not being used more than once concurrently, and is only used by this integration
 </details>
@@ -443,24 +464,9 @@ Note: If the device is not exposing Onvif interface (most likely if it is batter
 </details>
 
 <details>
-  <summary>What is webhook when referred to on camera?</summary>
+  <summary>How do ONVIF Webhooks and PullPoint work?</summary>
 
-Camera uses ONVIF standard to communicate motion events. This communication can work with 2 ways:
-
-1. Pullpoint: Client opens connection to the camera and waits until the camera responds. Camera responds only when there is some event to communicate. After camera responds, client reopens the connection and waits again.
-2. Webhook: Client tells the camera its URL to receive events at. When an event happens, camera communicates this to the URL client defined.
-
-Webhooks are the preffered method of communication as they are faster and lighter. That being said;
-
-- Webhooks require an HTTP only HA setup because Tapo cameras do not support HTTPS webhooks
-- Webhooks require a proper base_url to be defined in HA, so that the URL communicated is correct (you can check URL sent by enabling debug logs for homeassistant.onvif)
-
-Points above are automatically determined by this integration and if the HA does not meet the criteria, webhooks are disabled. That being said;
-
-- There are camera (and/or firmwares) which freeze when both webhooks and pullpoint connection is created, which happens at the start to see if webhooks is supported at all so that communication can fallback back to pullpoint.
-- There are camera firmwares which have pullpoint broken (1.3.6 C200) and only webhooks work
-
-For webhooks to work, all the user needs to do is make sure he is using HA on HTTP and that the HA is available on the URL communicated.
+See [ONVIF event transport](docs/onvif-event-transport.md).
 
 </details>
 

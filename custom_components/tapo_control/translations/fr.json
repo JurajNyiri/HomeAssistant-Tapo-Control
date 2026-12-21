@@ -1,6 +1,13 @@
 {
   "title": "Tapo: Contrôle Caméras",
   "selector": {
+    "onvif_transport": {
+      "options": {
+        "auto": "Automatique",
+        "webhooks": "Webhooks",
+        "pullpoint": "PullPoint"
+      }
+    },
     "live_view_mode": {
       "options": {
         "home_assistant": "Home Assistant (automatique)",
@@ -61,8 +68,8 @@
       },
       "other_options": {
         "data": {
-          "enable_motion_sensor": "Activer le détecteur de mouvement",
-          "enable_webhooks": "Activer les webhooks",
+          "enable_motion_sensor": "Activer les événements de détection ONVIF",
+          "onvif_transport": "Transport des événements ONVIF",
           "enable_time_sync": "Synchroniser automatiquement l'heure",
           "enable_sound_detection": "Activer la détection du seuil sonore (redémarrage requis)",
           "sound_detection_peak": "[Détection sonore] Pic en dB. 0 est très fort et -100 est faible.",
@@ -155,8 +162,8 @@
           "control_port": "Port de contrôle",
           "username": "Nom d'utilisateur",
           "password": "Mot de passe",
-          "enable_motion_sensor": "Activer le détecteur de mouvement",
-          "enable_webhooks": "Activer les webhooks",
+          "enable_motion_sensor": "Activer les événements de détection ONVIF",
+          "onvif_transport": "Transport des événements ONVIF",
           "show_on_map": "Afficher la caméra sur la carte",
           "cloud_password": "Mot de passe Cloud (facultatif)",
           "extra_arguments": "Arguments supplémentaires pour ffmpeg (redémarrage requis)",
@@ -194,6 +201,11 @@
     }
   },
   "entity": {
+    "binary_sensor": {
+      "onvif_connection": {
+        "name": "Connexion ONVIF"
+      }
+    },
     "light": {
       "nightlight": {
         "name": "Veilleuse"
