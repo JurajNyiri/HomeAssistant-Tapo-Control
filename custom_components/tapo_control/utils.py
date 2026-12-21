@@ -3179,6 +3179,20 @@ async def scheduleAll(hass, device, entry, mediaSync):
                 )
             )
     elif device["initialMediaScanRunning"] is False:
+        # Without media sync or thumbnail preloading, the scan only feeds the media
+        # browser, so it waits until the browser asks for this camera.
+        options = device["entry"].data
+        preloadsThumbnails = (
+            options.get(MEDIA_THUMBNAIL_CACHE, False)
+            and options.get(MEDIA_THUMBNAIL_PRELOAD, True)
+            and not device.get("isRunningOnBattery")
+        )
+        if not (
+            device.get(ENABLE_MEDIA_SYNC)
+            or preloadsThumbnails
+            or device.get("mediaScanRequested")
+        ):
+            return
         # Failed scans must not wake the camera on every coordinator update,
         # including when there is no SD card and media sync is disabled.
         now = asyncio.get_running_loop().time()
