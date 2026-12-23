@@ -1,5 +1,6 @@
 import asyncio
 import re
+import time
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.components.ffmpeg import DATA_FFMPEG
@@ -70,6 +71,9 @@ class TapoUdpBinarySensor(TapoBinarySensorEntity):
         self.async_write_ha_state()
 
 
+DOORBELL_UDP_COOLDOWN_SECONDS = 2
+
+
 class TapoUdpMonitor:
     """Background UDP listener for Tapo device broadcasts."""
 
@@ -83,13 +87,14 @@ class TapoUdpMonitor:
         sensor_precreated: bool,
     ):
         self._hass = hass
-        self._device_ip = device_ip
+        self._device_ip = device_ip.strip() if isinstance(device_ip, str) else None
         self._entry = entry
         self._config_entry = config_entry
         self._async_add_entities = async_add_entities
         self._transport: asyncio.DatagramTransport | None = None
         self._binary_sensor: TapoUdpBinarySensor | None = None
         self._turn_off_task: asyncio.Task | None = None
+        self._last_datagram_time: float | None = None
         self._sensor_marked_seen = bool(
             self._config_entry.data.get(DOORBELL_UDP_DISCOVERED)
         )
@@ -100,6 +105,13 @@ class TapoUdpMonitor:
 
     def handle_datagram(self):
         """Schedule handling of an incoming UDP packet."""
+        now = time.monotonic()
+        if (
+            self._last_datagram_time is not None
+            and now - self._last_datagram_time < DOORBELL_UDP_COOLDOWN_SECONDS
+        ):
+            return
+        self._last_datagram_time = now
         self._hass.async_create_task(self._async_handle_datagram())
 
     async def _async_handle_datagram(self):
@@ -115,7 +127,7 @@ class TapoUdpMonitor:
 
     async def _async_turn_off(self):
         try:
-            await asyncio.sleep(2)
+            await asyncio.sleep(DOORBELL_UDP_COOLDOWN_SECONDS)
             if self._binary_sensor is not None:
                 self._binary_sensor.turn_off()
         except asyncio.CancelledError:
@@ -145,6 +157,13 @@ class TapoUdpMonitor:
 
     async def async_start(self):
         """Start listening on DOORBELL_UDP_PORT for broadcasts."""
+        if not self._device_ip:
+            LOGGER.warning(
+                "TapoUdpMonitor requires a configured device IP; "
+                "UDP doorbell pulses will be disabled."
+            )
+            return
+
         loop = asyncio.get_running_loop()
 
         try:
@@ -174,6 +193,8 @@ class TapoUdpMonitor:
             self._turn_off_task.cancel()
             self._turn_off_task = None
 
+        self._last_datagram_time = None
+
         if self._transport is not None:
             self._transport.close()
             self._transport = None
@@ -188,8 +209,8 @@ class _TapoUdpProtocol(asyncio.DatagramProtocol):
 
     def datagram_received(self, data: bytes, addr):
         ip, _port = addr
-        # Only react to packets from the configured device (if known).
-        if self._device_ip is None or ip == self._device_ip:
+        # Ignore empty datagrams and only react to packets from the configured device.
+        if data and self._device_ip and ip == self._device_ip:
             self._monitor.handle_datagram()
 
 
