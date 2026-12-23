@@ -286,23 +286,48 @@ def moveMediaStorage(source, destination):
     files = []
     for folder in ("videos", "thumbs"):
         directory = source / folder
+        if directory.is_symlink():
+            raise ValueError(f"Media directory is a symlink: {directory}")
+        dest_directory = destination / folder
+        if dest_directory.is_symlink():
+            raise ValueError(f"Media directory is a symlink: {dest_directory}")
         try:
-            directory.stat()
+            directory.lstat()
         except FileNotFoundError:
             continue
-        for root, _, names in os.walk(directory, onerror=raiseWalkError):
+        for root, dirnames, names in os.walk(directory, onerror=raiseWalkError):
+            for dirname in dirnames:
+                subdir = pathlib.Path(root) / dirname
+                if subdir.is_symlink():
+                    raise ValueError(f"Media directory is a symlink: {subdir}")
             for name in names:
                 path = pathlib.Path(root) / name
+                if path.is_symlink():
+                    raise ValueError(f"Media file is a symlink: {path}")
                 target = destination / path.relative_to(source)
+                if target.is_symlink():
+                    raise ValueError(f"Media file is a symlink: {target}")
                 if target.exists() and not filecmp.cmp(path, target, shallow=False):
                     raise FileExistsError(f"Different media file already exists: {target}")
                 files.append((path, target))
     for path, target in files:
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
+            checkInsideStorage(str(target.parent), str(destination))
             temporary = target.with_name(target.name + ".moving")
             try:
-                shutil.copy2(path, temporary)
+                try:
+                    source_fd = os.open(
+                        path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+                    )
+                except OSError as err:
+                    if path.is_symlink():
+                        raise ValueError(f"Media file is a symlink: {path}") from err
+                    raise
+                with os.fdopen(source_fd, "rb") as src, open(temporary, "wb") as dst:
+                    st = os.fstat(src.fileno())
+                    shutil.copyfileobj(src, dst)
+                os.utime(temporary, ns=(st.st_atime_ns, st.st_mtime_ns))
                 temporary.replace(target)
             finally:
                 temporary.unlink(missing_ok=True)
