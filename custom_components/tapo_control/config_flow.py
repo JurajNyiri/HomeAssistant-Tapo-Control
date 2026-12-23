@@ -121,7 +121,7 @@ ONVIF_TRANSPORT_SELECTOR = selector(
 class FlowHandler(ConfigFlow):
     """Handle a config flow."""
 
-    VERSION = 29
+    VERSION = 30
 
     def __init__(self):
         self.tapoHasStream6 = False

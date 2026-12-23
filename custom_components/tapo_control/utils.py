@@ -12,7 +12,6 @@ import socket
 import tempfile
 import time
 import urllib.parse
-import uuid
 import requests
 import base64
 from typing import Callable, Optional
@@ -27,6 +26,7 @@ from homeassistant.config_entries import ConfigEntry
 from pytapo.media_stream.downloader import Downloader
 from pytapo.media_stream.snapshot import getRecordingSnapshots
 from homeassistant.components.media_source.error import Unresolvable
+from homeassistant.components.http.auth import async_sign_path
 
 from haffmpeg.tools import IMAGE_JPEG, ImageFrame
 from aiohttp import ClientError
@@ -57,7 +57,8 @@ from .const import (
     ONVIF_TRANSPORT_AUTO,
     ONVIF_TRANSPORT_PULLPOINT,
     ONVIF_TRANSPORT_WEBHOOKS,
-    HOT_DIR_DELETE_TIME,
+    MEDIA_URL_EXPIRY,
+    MEDIA_URL,
     LOGGER,
     CLOUD_PASSWORD,
     CUSTOM_STREAM_OPTIONS,
@@ -76,7 +77,6 @@ from .const import (
 )
 from .onvif_events import TapoEventManager, TapoOnvifCamera
 
-UUID = uuid.uuid4().hex
 ALARM_CONFIG_TYPES = ("getAlarm", "getAlarmConfig", "getAlertConfig")
 
 
@@ -340,25 +340,6 @@ def getColdDirPathForEntry(hass: HomeAssistant, entry_id: str):
         hass.data[DOMAIN][entry_id]["mediaSyncColdDir"] = coldDirPath
 
     return coldDirPath.rstrip("/")
-
-
-def getHotDirPathForEntry(hass: HomeAssistant, entry_id: str):
-    if (
-        entry_id in hass.data[DOMAIN]
-        and hass.data[DOMAIN][entry_id]["mediaSyncHotDir"] is not False
-    ):
-        return hass.data[DOMAIN][entry_id]["mediaSyncHotDir"].rstrip("/")
-
-    hotDirPath = os.path.join(getDataPath(), f"www/{DOMAIN}/{entry_id}/")
-
-    if entry_id in hass.data[DOMAIN]:
-        if hass.data[DOMAIN][entry_id]["mediaSyncHotDir"] is False:
-            pathlib.Path(hotDirPath + "/videos").mkdir(parents=True, exist_ok=True)
-            pathlib.Path(hotDirPath + "/thumbs").mkdir(parents=True, exist_ok=True)
-            hass.data[DOMAIN][entry_id]["mediaSyncHotDir"] = hotDirPath
-
-        hotDirPath = hass.data[DOMAIN][entry_id]["mediaSyncHotDir"]
-    return hotDirPath.rstrip("/")
 
 
 async def getRecordings(hass, entryData, tapoController, date):
@@ -700,24 +681,11 @@ def coldFileOnDisk(filePath):
     """Whether a cold storage file exists as a real file inside it (executor)."""
     if os.path.islink(filePath):
         return False
-    if not os.path.exists(filePath):
+    if not os.path.isfile(filePath):
         return False
     # filePath is <cold storage>/<folder>/<file>
     checkInsideStorage(filePath, os.path.dirname(os.path.dirname(filePath)))
     return True
-
-
-def copyColdFile(coldFilePath, hotFilePath, coldDirPath):
-    """Copy a cold storage file without following a symlink to it (executor)."""
-    checkInsideStorage(os.path.dirname(coldFilePath), coldDirPath)
-    try:
-        source = os.open(coldFilePath, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
-    except OSError as err:
-        if os.path.islink(coldFilePath):
-            raise ValueError("Media file is a symlink: " + coldFilePath) from err
-        raise
-    with os.fdopen(source, "rb") as src, open(hotFilePath, "wb") as dst:
-        shutil.copyfileobj(src, dst)
 
 
 async def getColdFiles(hass, entry_id):
@@ -884,7 +852,7 @@ async def processDownload(
     childID = ""
     if entryData["isChild"]:
         childID = entryData["camData"]["basic_info"]["dev_id"]
-    filePath = getFileName(startDate, endDate, False, childID=childID)
+    filePath = getFileName(startDate, endDate, childID=childID)
 
     coldFilePath = getColdFile(
         hass, entry_id, startDate, endDate, "videos", childID=childID
@@ -1070,13 +1038,10 @@ async def deleteColdFilesOlderThanMaxSyncTime(
         await hass.async_add_executor_job(removeFiles, toRemove)
 
 
-def cleanupTemporaryThumbnails(coldDirPath, hotDirPath, preload):
-    """Expire thumbnails without downloaded videos, including their web copies."""
+def cleanupTemporaryThumbnails(coldDirPath, preload):
+    """Expire thumbnails without downloaded videos."""
     cold = pathlib.Path(coldDirPath)
-    hot = pathlib.Path(hotDirPath) / "thumbs"
     now = time.time()
-    expired = []
-    expiredHashes = set()
     # One listing instead of a check per thumbnail; this runs every minute
     # and the videos can be on a network share
     try:
@@ -1084,6 +1049,8 @@ def cleanupTemporaryThumbnails(coldDirPath, hotDirPath, preload):
     except FileNotFoundError:
         videos = set()
     for thumbnail in (cold / "thumbs").glob("*.jpg"):
+        if not isRecordingFileName(thumbnail.name, ".jpg"):
+            continue
         video = thumbnail.stem + ".mp4"
         # A video missing from the listing may have been written since
         if video in videos or (cold / "videos" / video).exists():
@@ -1091,36 +1058,19 @@ def cleanupTemporaryThumbnails(coldDirPath, hotDirPath, preload):
         try:
             if preload and now - thumbnail.stat().st_mtime < THUMBNAIL_CACHE_SECONDS:
                 continue
-            parts = thumbnail.stem.rsplit("-", 2)
-            if len(parts) == 2:
-                childID = ""
-                start, end = parts
-            elif len(parts) == 3:
-                childID, start, end = parts
-            else:
-                continue
-            expiredHashes.add(getFileName(start, end, True, childID=childID))
-            expired.append(thumbnail)
+            thumbnail.unlink(missing_ok=True)
         except FileNotFoundError:
             # Another media cleanup may have removed the file already.
             continue
-    if expired:
-        for cached in hot.glob("*.jpg"):
-            if cached.name[:32] in expiredHashes:
-                cached.unlink(missing_ok=True)
-        for thumbnail in expired:
-            thumbnail.unlink(missing_ok=True)
 
 
 async def cleanupThumbnailCache(hass, entry, now=None):
     if entry.data.get(MEDIA_THUMBNAIL_CACHE, False):
         return
     cold = await hass.async_add_executor_job(getColdDirPathForEntry, hass, entry.entry_id)
-    hot = await hass.async_add_executor_job(getHotDirPathForEntry, hass, entry.entry_id)
     await hass.async_add_executor_job(
         cleanupTemporaryThumbnails,
         cold,
-        hot,
         entry.data.get(MEDIA_THUMBNAIL_PRELOAD, True),
     )
 
@@ -1142,20 +1092,6 @@ async def mediaCleanup(hass, entry, deviceData):
 
     ts = datetime.datetime.utcnow().timestamp()
     deviceData["lastMediaCleanup"] = ts
-    hotDirPath = getHotDirPathForEntry(hass, entry_id)
-
-    # clean cache files from old HA instance
-    LOGGER.debug(
-        "Removing cache files from old HA instances for entity "
-        + entry_id
-        + ", child ID:'"
-        + childID
-        + "..."
-    )
-
-    await deleteFilesNotIncluding(hass, hotDirPath + "/videos/", UUID)
-    await deleteFilesNotIncluding(hass, hotDirPath + "/thumbs/", UUID)
-
     await deleteFilesNoLongerPresentInCamera(
         hass, entry_id, deviceData, ".mp4", "videos"
     )
@@ -1166,19 +1102,6 @@ async def mediaCleanup(hass, entry, deviceData):
     await deleteColdFilesOlderThanMaxSyncTime(hass, entry, deviceData, ".mp4", "videos")
     # Keep thumbnails until their recording disappears from the camera.
 
-    # Delete everything other than HOT_DIR_DELETE_TIME seconds from hot storage
-    LOGGER.debug(
-        "Deleting hot storage files older than "
-        + str(HOT_DIR_DELETE_TIME)
-        + " seconds for entity "
-        + entry_id
-        + ", child ID:'"
-        + childID
-        + "..."
-    )
-    await deleteFilesOlderThan(hass, hotDirPath + "/videos/", HOT_DIR_DELETE_TIME)
-    await deleteFilesOlderThan(hass, hotDirPath + "/thumbs/", HOT_DIR_DELETE_TIME)
-
 
 async def deleteDir(hass, dirPath):
     if (
@@ -1188,29 +1111,6 @@ async def deleteDir(hass, dirPath):
     ):
         LOGGER.debug("Deleting folder " + dirPath + "...")
         await hass.async_add_executor_job(shutil.rmtree, dirPath)
-
-
-async def deleteFilesOlderThan(hass: HomeAssistant, dirPath, deleteOlderThan):
-    now = datetime.datetime.utcnow().timestamp()
-    listDirFiles = await hass.async_add_executor_job(listDirWithMtime, dirPath, "")
-    toRemove = []
-    for f, last_modified in listDirFiles:
-        filePath = os.path.join(dirPath, f)
-        if now - last_modified > deleteOlderThan:
-            LOGGER.debug("[deleteFilesOlderThan] Removing " + filePath + "...")
-            toRemove.append(filePath)
-    await hass.async_add_executor_job(removeFiles, toRemove)
-
-
-async def deleteFilesNotIncluding(hass: HomeAssistant, dirPath, includingString):
-    listDirFiles = await hass.async_add_executor_job(listDirIfExists, dirPath)
-    toRemove = []
-    for f in listDirFiles:
-        filePath = os.path.join(dirPath, f)
-        if includingString not in filePath:
-            LOGGER.debug("[deleteFilesOlderThan] Removing " + filePath + "...")
-            toRemove.append(filePath)
-    await hass.async_add_executor_job(removeFiles, toRemove)
 
 
 async def async_update_sync_sensors(hass: HomeAssistant, entry_id: str, device: dict):
@@ -1286,22 +1186,24 @@ def isPathInside(path, directory):
     return os.path.commonpath([directory, os.path.normpath(path)]) == directory
 
 
-def getFileName(startDate: int, endDate: int, encrypted=False, childID=""):
+def getFileName(startDate: int, endDate: int, childID=""):
     if childID != "":
         validateDeviceID(childID)
     startDate = int(startDate)
     endDate = int(endDate)
-    if encrypted:
-        return hashlib.md5(
-            (str(childID) + str(startDate) + str(endDate)).encode()
-        ).hexdigest()
-    else:
-        return (
-            ((str(childID) + "-") if childID != "" else "")
-            + str(startDate)
-            + "-"
-            + str(endDate)
-        )
+    return (
+        ((str(childID) + "-") if childID != "" else "")
+        + str(startDate)
+        + "-"
+        + str(endDate)
+    )
+
+
+def isRecordingFileName(filename, extension):
+    """Recognize recordings and thumbnails, including hub child IDs."""
+    return re.fullmatch(
+        rf"(?:[A-Za-z0-9_-]+-)?-?[0-9]+--?[0-9]+{re.escape(extension)}", filename
+    ) is not None
 
 
 def getColdFile(
@@ -1313,7 +1215,7 @@ def getColdFile(
     childID="",
 ):
     coldDirPath = getColdDirPathForEntry(hass, entry_id)
-    fileName = getFileName(startDate, endDate, False, childID=childID)
+    fileName = getFileName(startDate, endDate, childID=childID)
 
     if folder == "videos":
         extension = ".mp4"
@@ -1327,7 +1229,7 @@ def getColdFile(
     return coldFilePath
 
 
-async def getHotFile(
+async def getWebFile(
     hass: HomeAssistant,
     entry_id: str,
     startDate: int,
@@ -1338,39 +1240,14 @@ async def getHotFile(
     coldFilePath = getColdFile(
         hass, entry_id, startDate, endDate, folder, childID=childID
     )
-    hotDirPath = getHotDirPathForEntry(hass, entry_id)
-    extension = pathlib.Path(coldFilePath).suffix
-    fileNameEncrypted = getFileName(startDate, endDate, True, childID=childID)
-    hotFilePath = f"{hotDirPath}/{folder}/{fileNameEncrypted}{UUID}{extension}"
-    if not isPathInside(hotFilePath, hotDirPath):
-        raise ValueError("Media path escapes hot storage")
-
-    if not await hass.async_add_executor_job(os.path.exists, hotFilePath):
-        if not await hass.async_add_executor_job(coldFileOnDisk, coldFilePath):
-            raise Unresolvable("Failed to get file from cold storage: " + coldFilePath)
-        await hass.async_add_executor_job(
-            copyColdFile,
-            coldFilePath,
-            hotFilePath,
-            getColdDirPathForEntry(hass, entry_id),
-        )
-    return hotFilePath
-
-
-async def getWebFile(
-    hass: HomeAssistant,
-    entry_id: str,
-    startDate: int,
-    endDate: int,
-    folder: str,
-    childID="",
-):
-    hotFilePath = await getHotFile(
-        hass, entry_id, startDate, endDate, folder, childID=childID
-    )
-    fileWebPath = hotFilePath[hotFilePath.index("/www/") + 5 :]  # remove ./www/
-
-    return f"/local/{fileWebPath}"
+    try:
+        exists = await hass.async_add_executor_job(coldFileOnDisk, coldFilePath)
+    except ValueError as err:
+        raise Unresolvable("Media path escapes cold storage") from err
+    if not exists:
+        raise Unresolvable("Failed to get file from cold storage: " + coldFilePath)
+    path = f"{MEDIA_URL}/{entry_id}/{folder}/{os.path.basename(coldFilePath)}"
+    return async_sign_path(hass, path, MEDIA_URL_EXPIRY)
 
 
 async def getRecording(
@@ -1396,7 +1273,7 @@ async def getRecording(
         childID = entryData["camData"]["basic_info"]["dev_id"]
 
     coldDirPath = getColdDirPathForEntry(hass, entry_id)
-    downloadUID = getFileName(startDate, endDate, False, childID=childID)
+    downloadUID = getFileName(startDate, endDate, childID=childID)
 
     if coldFiles is None:
         #If the cold path is on an smb share or something similar, the videos folder gets cached but can break if something on the nas changes (folder removal or network hiccups)

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 from typing import Optional, Coroutine
+from aiohttp import web
+from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.media_player import MediaClass, MediaType
 from homeassistant.components.media_source.error import Unresolvable
 from homeassistant.components.media_source.models import (
@@ -31,15 +33,18 @@ from .const import (
     MEDIA_THUMBNAIL_PRELOAD,
     MEDIA_VIEW_DAYS_ORDER,
     MEDIA_VIEW_RECORDINGS_ORDER,
+    MEDIA_URL,
     RECORDINGS_UNAVAILABLE_MESSAGE,
 )
 
 from .utils import (
     getRecording,
     getFileName,
-    getColdFile,
     getRecordings,
     getWebFile,
+    getConfiguredColdDirPath,
+    coldFileOnDisk,
+    isRecordingFileName,
     preloadRecordingThumbnails,
     cleanupThumbnailCache,
 )
@@ -49,6 +54,43 @@ from pytapo import Tapo
 import json
 import os
 from urllib.parse import urlencode, urlparse, parse_qsl
+
+
+class TapoMediaView(HomeAssistantView):
+    """Serve recordings and thumbnails directly from their configured storage."""
+
+    url = MEDIA_URL + "/{entry_id}/{folder}/{filename}"
+    name = "api:tapo_control:media"
+    requires_auth = True
+
+    def __init__(self, hass: HomeAssistant):
+        self.hass = hass
+
+    async def get(self, request, entry_id, folder, filename):
+        hass = self.hass
+        entry = hass.config_entries.async_get_entry(entry_id)
+        extension = {"videos": ".mp4", "thumbs": ".jpg"}.get(folder)
+        if (
+            entry is None
+            or entry.domain != DOMAIN
+            or extension is None
+            or not isRecordingFileName(filename, extension)
+        ):
+            raise web.HTTPNotFound
+
+        entry_data = hass.data.get(DOMAIN, {}).get(entry_id, {})
+        cold_dir = entry_data.get("mediaSyncColdDir") or getConfiguredColdDirPath(entry)
+        path = os.path.join(cold_dir, folder, filename)
+
+        try:
+            exists = await hass.async_add_executor_job(coldFileOnDisk, path)
+        except ValueError:
+            raise web.HTTPNotFound from None
+        if not exists:
+            raise web.HTTPNotFound
+        return web.FileResponse(path, headers={"Cache-Control": "private, no-store"})
+
+    head = get
 
 
 async def async_get_media_source(hass: HomeAssistant) -> TapoMediaSource:
@@ -344,7 +386,7 @@ class TapoMediaSource(MediaSource):
 
                 if (
                     self._any_download_active(device)
-                    and getFileName(startDate, endDate, False, childID=childID)
+                    and getFileName(startDate, endDate, childID=childID)
                     not in device["downloadedStreams"]
                 ):
                     raise Unresolvable(
@@ -354,7 +396,7 @@ class TapoMediaSource(MediaSource):
                 LOGGER.debug(startDate)
                 LOGGER.debug(endDate)
 
-                fileName = getFileName(startDate, endDate, False, childID=childID)
+                fileName = getFileName(startDate, endDate, childID=childID)
 
                 # If we need to fetch the clip, do it in the background and guide the user.
                 if fileName not in device["downloadedStreams"]:
@@ -371,7 +413,7 @@ class TapoMediaSource(MediaSource):
                         "Starting download. Track progress in notifications, then try again once it finishes."
                     )
 
-                    async def _download_and_prepare():
+                    async def _download():
                         try:
                             await getRecording(
                                 self.hass,
@@ -383,15 +425,6 @@ class TapoMediaSource(MediaSource):
                                 endDate,
                                 progress_callback=progress_notifier,
                             )
-                            # Prepare hot path so the next click can play instantly.
-                            await getWebFile(
-                                self.hass,
-                                entry,
-                                startDate,
-                                endDate,
-                                "videos",
-                                childID=childID,
-                            )
                         except Exception as err:
                             progress_notifier(f"Download failed: {err}")
                             LOGGER.error(err)
@@ -401,7 +434,7 @@ class TapoMediaSource(MediaSource):
                             )
 
                     device["manualDownloadTask"] = self._create_background_task(
-                        _download_and_prepare(),
+                        _download(),
                         self.hass.data[DOMAIN][entry]["entry"],
                     )
                     raise Unresolvable(
@@ -418,7 +451,6 @@ class TapoMediaSource(MediaSource):
                         "videos",
                         childID=childID,
                     )
-                    LOGGER.debug(url)
                 except Exception as e:
                     LOGGER.error(e)
                     raise Unresolvable(e)
@@ -453,7 +485,7 @@ class TapoMediaSource(MediaSource):
             end_local = dt.as_local(
                 dt.utc_from_timestamp(end_ts - device["timezoneOffset"])
             )
-            file_name = getFileName(start_ts, end_ts, False, childID=childID)
+            file_name = getFileName(start_ts, end_ts, childID=childID)
             ready_marker = "✓" if file_name in device["downloadedStreams"] else ""
             target[(start_ts, end_ts)] = {
                 "name": f"{ready_marker}{start_local.strftime('%H:%M:%S')}-{end_local.strftime('%H:%M:%S')}",
@@ -518,35 +550,29 @@ class TapoMediaSource(MediaSource):
 
         dateChildren = []
         for data in videoNames:
-            filePathThumb = getColdFile(
-                self.hass,
-                entry,
-                data["startDate"],
-                data["endDate"],
-                "thumbs",
-                childID=childID,
-            )
             thumbLink = None
             options = device["entry"].data
             showThumbnail = (
                 options.get(MEDIA_THUMBNAIL_CACHE, False)
                 or options.get(MEDIA_THUMBNAIL_PRELOAD, True)
                 or getFileName(
-                    data["startDate"], data["endDate"], False, childID=childID
+                    data["startDate"], data["endDate"], childID=childID
                 )
                 in device["downloadedStreams"]
             )
-            if showThumbnail and await self.hass.async_add_executor_job(
-                os.path.exists, filePathThumb
-            ):
-                thumbLink = await getWebFile(
-                    self.hass,
-                    entry,
-                    data["startDate"],
-                    data["endDate"],
-                    "thumbs",
-                    childID=childID,
-                )
+            if showThumbnail:
+                try:
+                    thumbLink = await getWebFile(
+                        self.hass,
+                        entry,
+                        data["startDate"],
+                        data["endDate"],
+                        "thumbs",
+                        childID=childID,
+                    )
+                except Unresolvable:
+                    # The thumbnail may not exist or may have expired.
+                    pass
 
             dateChildren.append(
                 self.generateView(

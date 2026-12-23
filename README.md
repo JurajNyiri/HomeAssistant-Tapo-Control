@@ -205,7 +205,7 @@ Requested recordings download in the background, with progress shown in a notifi
 
 A ✓ at the beginning of a recording's title means its video is downloaded and ready to play (for example, `✓00:00:02–00:00:04`). Refresh or reopen the recording list after a download finishes to see the checkmark; a preloaded thumbnail alone does not mark a recording as ready.
 
-With both **Cache thumbnails** and **Preload thumbnails** enabled, the initial media scan after startup downloads available detection-event thumbnails for recordings, even when video synchronization is disabled. Battery and solar-powered cameras skip this bulk thumbnail download to let them return to sleep sooner; thumbnails are requested for the selected day when you browse recordings instead. Each recording uses the thumbnail of the first detection event that starts within it. The images are saved in the cold storage `thumbs` folder without downloading the videos. Existing thumbnails are reused, and thumbnails are copied to hot storage when you browse the recordings. Recordings without a matching event, or cameras that cannot list events or provide snapshots, still get a generated thumbnail when the video is downloaded.
+With both **Cache thumbnails** and **Preload thumbnails** enabled, the initial media scan after startup downloads available detection-event thumbnails for recordings, even when video synchronization is disabled. Battery and solar-powered cameras skip this bulk thumbnail download to let them return to sleep sooner; thumbnails are requested for the selected day when you browse recordings instead. Each recording uses the thumbnail of the first detection event that starts within it. The images are saved in the cold storage `thumbs` folder without downloading the videos. Existing thumbnails are reused when you browse recordings. Recordings without a matching event, or cameras that cannot list events or provide snapshots, still get a generated thumbnail when the video is downloaded.
 
 If the initial media scan fails (for example, because no SD card is inserted), retries use the battery polling interval on battery and solar-powered cameras (10 minutes by default), or 60 seconds on mains-powered cameras. This applies even when video synchronization is disabled. An available camera or newly inserted card can therefore be detected on a later retry without reloading the integration.
 
@@ -219,7 +219,7 @@ The same **Configure media** form includes two options. **Cache thumbnails** is 
 | --- | --- | --- |
 | On | On | Fetch thumbnails at startup and while browsing; keep them while the recordings remain on the camera. |
 | On | Off | Fetch thumbnails only while browsing; keep them while the recordings remain on the camera. |
-| Off | On | Fetch thumbnails only while browsing; delete disk and web copies after about five minutes. |
+| Off | On | Fetch thumbnails only while browsing; delete them after about five minutes. |
 | Off | Off | Do not fetch or display thumbnails for undownloaded videos; remove any previously cached copies. |
 
 These options do not disable thumbnails for downloaded videos, including videos downloaded for playback. Battery and solar cameras still skip startup thumbnail preloading. Changing either option reloads the camera entry and cancels active downloads.
