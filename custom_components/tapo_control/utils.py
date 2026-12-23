@@ -1180,14 +1180,37 @@ async def mediaCleanup(hass, entry, deviceData):
     await deleteFilesOlderThan(hass, hotDirPath + "/thumbs/", HOT_DIR_DELETE_TIME)
 
 
+def _deleteMediaDir(dirPath):
+    """Remove integration-managed videos/ and thumbs/ folders (executor)."""
+    target = pathlib.Path(dirPath)
+    if target.is_symlink():
+        LOGGER.warning(
+            "Skipping symlinked media directory during removal: %s", dirPath
+        )
+        return
+    resolved = target.resolve()
+    if resolved == pathlib.Path(resolved.anchor):
+        return
+    if f"/{DOMAIN}/" not in resolved.as_posix():
+        return
+    if not resolved.is_dir():
+        return
+    LOGGER.debug("Deleting media folders in %s...", resolved)
+    for folder in ("videos", "thumbs"):
+        subdir = resolved / folder
+        if subdir.is_symlink():
+            LOGGER.warning(
+                "Skipping symlinked media folder during removal: %s", subdir
+            )
+            continue
+        if subdir.is_dir():
+            shutil.rmtree(subdir)
+    if not any(resolved.iterdir()):
+        resolved.rmdir()
+
+
 async def deleteDir(hass, dirPath):
-    if (
-        dirPath != "/"
-        and "tapo_control/" in dirPath
-        and await hass.async_add_executor_job(os.path.isdir, dirPath)
-    ):
-        LOGGER.debug("Deleting folder " + dirPath + "...")
-        await hass.async_add_executor_job(shutil.rmtree, dirPath)
+    await hass.async_add_executor_job(_deleteMediaDir, dirPath)
 
 
 async def deleteFilesOlderThan(hass: HomeAssistant, dirPath, deleteOlderThan):
