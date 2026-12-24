@@ -119,6 +119,7 @@ RECORDINGS_UNAVAILABLE_MESSAGE = (
     "Recordings are unavailable. Insert an SD card into the camera and try again."
 )
 MEDIA_CLEANUP_PERIOD = 10 * 60
+LAST_RECORDING_CHECK_PERIOD = 30 * 60
 UPDATE_CHECK_PERIOD = 86400
 
 COLD_DIR_DELETE_TIME = 24 * 60 * 60
