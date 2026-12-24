@@ -59,6 +59,8 @@ from .const import (
     MEDIA_THUMBNAIL_PRELOAD,
     MEDIA_VIEW_DAYS_ORDER,
     MEDIA_VIEW_RECORDINGS_ORDER,
+    MEDIA_SYNC_FIRST_RETRY_SECONDS,
+    MEDIA_SYNC_NEXT_RETRIES_SECONDS,
     MEDIA_SYNC_WATCHDOG_SECONDS,
     REPORTED_IP_ADDRESS,
     DOORBELL_UDP_DISCOVERED,
@@ -1033,6 +1035,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             "lastMediaSyncActivity": 0,
             "lastMediaSyncSuccess": 0,
             "mediaSyncStallCount": 0,
+            "mediaSyncFailures": {},  # recordings that failed to sync, with their next retry
             "initialMediaScanDone": False,
             ENABLE_MEDIA_SYNC: None,
             "mediaSyncScheduled": False,
@@ -1117,6 +1120,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                 "lastMediaSyncActivity": 0,
                                 "lastMediaSyncSuccess": 0,
                                 "mediaSyncStallCount": 0,
+                                "mediaSyncFailures": {},  # recordings that failed to sync, with their next retry
                                 "initialMediaScanDone": False,
                                 ENABLE_MEDIA_SYNC: None,
                                 "mediaSyncScheduled": False,
@@ -1229,6 +1233,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                     coldFiles = await getColdFiles(hass, entry.entry_id)
 
                     ts = datetime.datetime.utcnow().timestamp()
+                    loop = asyncio.get_running_loop()
+                    listedRecordings = set()
+                    retriedRepeatedFailure = False
                     for searchResult in recordingsList:
                         for key in searchResult:
                             LOGGER.debug("inside for - 1")
@@ -1275,6 +1282,30 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                                     ENABLE_MEDIA_SYNC
                                                 ]
                                                 if enableMediaSync:
+                                                    recordingID = (
+                                                        recording[recordingKey]["startTime"],
+                                                        recording[recordingKey]["endTime"],
+                                                    )
+                                                    listedRecordings.add(recordingID)
+                                                    failures = device["mediaSyncFailures"]
+                                                    failure = failures.get(recordingID)
+                                                    retryDelay = MEDIA_SYNC_FIRST_RETRY_SECONDS
+                                                    if failure is not None:
+                                                        if loop.time() < failure["retryAt"]:
+                                                            continue
+                                                        if failure["repeated"]:
+                                                            # One per run, so that many broken recordings
+                                                            # cannot hold up the new ones.
+                                                            if retriedRepeatedFailure:
+                                                                continue
+                                                            retriedRepeatedFailure = True
+                                                        retryDelay = MEDIA_SYNC_NEXT_RETRIES_SECONDS
+                                                    # Counted as failed until it succeeds, so that a
+                                                    # download cancelled by the watchdog counts as well.
+                                                    failures[recordingID] = {
+                                                        "repeated": failure is not None,
+                                                        "retryAt": loop.time() + retryDelay,
+                                                    }
                                                     # Recordings already in cold storage return without
                                                     # awaiting anything; yield so a day with many of them
                                                     # does not hold the event loop.
@@ -1296,6 +1327,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                                         totalRecordingsToDownload,
                                                         coldFiles=coldFiles,
                                                     )
+                                                    failures.pop(recordingID, None)
                                                     LOGGER.debug("getRecording -2")
                                                     device["lastMediaSyncActivity"] = (
                                                         datetime.datetime.utcnow().timestamp()
@@ -1305,10 +1337,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                                         f"Media sync disabled (inside getRecording): {enableMediaSync}"
                                                     )
                                             except Unresolvable as err:
-                                                if (
-                                                    str(err)
-                                                    == "Recording is currently in progress."
+                                                if str(err) in (
+                                                    "Recording is currently in progress.",
+                                                    "Camera is busy with another stream.",
                                                 ):
+                                                    # Not a problem with the recording
+                                                    if failure is None:
+                                                        failures.pop(recordingID, None)
+                                                    else:
+                                                        failures[recordingID] = failure
                                                     LOGGER.info(err)
                                                 else:
                                                     LOGGER.warning(err)
@@ -1319,6 +1356,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                 LOGGER.debug(
                                     f"Media sync ignoring {searchResult[key]["date"]}. Media sync: {enableMediaSync}."
                                 )
+                    # Forget recordings that are gone or too old to be synced
+                    device["mediaSyncFailures"] = {
+                        recordingID: failure
+                        for recordingID, failure in device["mediaSyncFailures"].items()
+                        if recordingID in listedRecordings
+                    }
                     device["lastMediaSyncSuccess"] = (
                         datetime.datetime.utcnow().timestamp()
                     )

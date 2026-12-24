@@ -1321,6 +1321,8 @@ async def getRecording(
 
         if downloadedFile["currentAction"] == "Recording in progress":
             raise Unresolvable("Recording is currently in progress.")
+        if downloadedFile["currentAction"] == "Camera busy":
+            raise Unresolvable("Camera is busy with another stream.")
 
         if coldFiles is not None:
             # A preloaded thumbnail may have been cleaned up during the download

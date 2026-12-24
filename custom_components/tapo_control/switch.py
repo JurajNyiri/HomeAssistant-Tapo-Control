@@ -372,6 +372,7 @@ class TapoEnableMediaSyncSwitch(TapoSwitchEntity):
         ts = datetime.datetime.utcnow().timestamp()
         self._entry["lastMediaSyncActivity"] = ts
         self._entry["lastMediaSyncStart"] = 0
+        self._entry["mediaSyncFailures"] = {}
         self._entry["downloadProgress"] = "Starting"
         await async_update_sync_sensors(
             self._hass, self._config_entry.entry_id, self._entry

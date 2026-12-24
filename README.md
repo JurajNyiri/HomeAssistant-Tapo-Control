@@ -230,6 +230,8 @@ Finally, you can turn on, or off switch entity `switch.*_media_sync`.
 
 With thumbnail caching enabled, thumbnails are kept independently of this video retention period. They are removed once a subsequent startup scan finds that the recording is no longer on the camera. With caching disabled, thumbnails remain while their downloaded videos exist; other thumbnails follow the short retention described above.
 
+If a recording fails to download, media sync retries it after 15 minutes, then once a day, while other recordings keep syncing. Turning the switch on again, reloading the integration, or restarting Home Assistant retries it right away.
+
 ### Media download event
 
 Whenever a recording is downloaded (either because you requested playback or media sync picked it up), the integration fires a Home Assistant event `tapo_control_media_downloaded` with data:
