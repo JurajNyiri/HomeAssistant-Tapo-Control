@@ -59,6 +59,7 @@ from .const import (
     ONVIF_TRANSPORT_WEBHOOKS,
     MEDIA_URL_EXPIRY,
     MEDIA_URL,
+    LAST_RECORDING_CHECK_PERIOD,
     LOGGER,
     CLOUD_PASSWORD,
     CUSTOM_STREAM_OPTIONS,
@@ -342,6 +343,16 @@ def getColdDirPathForEntry(hass: HomeAssistant, entry_id: str):
     return coldDirPath.rstrip("/")
 
 
+def updateLastRecording(entryData, recordings):
+    """Remember the newest of the listed recordings for the Last Recording sensor."""
+    for recording in recordings or []:
+        for data in recording.values():
+            endTime = int(data["endTime"])
+            if endTime > entryData.get("lastRecordingEnd", 0):
+                entryData["lastRecordingStart"] = int(data["startTime"])
+                entryData["lastRecordingEnd"] = endTime
+
+
 async def getRecordings(hass, entryData, tapoController, date):
     LOGGER.debug("Getting recordings for date " + date + "...")
     childID = ""
@@ -361,6 +372,11 @@ async def getRecordings(hass, entryData, tapoController, date):
                         + "-"
                         + str(recording[recordingKey]["endTime"])
                     ] = True
+            # The initial scan lists the oldest day first, findMedia handles it.
+            if entryData["initialMediaScanDone"]:
+                updateLastRecording(entryData, recordingsForDay)
+                if date == datetime.datetime.now().strftime("%Y%m%d"):
+                    entryData["lastRecordingCheck"] = asyncio.get_running_loop().time()
     except Exception as err:
         if "-71105" in str(err):
             LOGGER.debug(
@@ -798,6 +814,8 @@ async def findMedia(hass, entryData, entry, recordingsList=None):
         entryData["mediaScanResult"] = mediaScanResult
         entryData["mediaScanFailures"] = 0
         entryData["initialMediaScanDone"] = True
+        for recordingsForDay in recordingsByDate.values():
+            updateLastRecording(entryData, recordingsForDay)
 
         await mediaCleanup(hass, entry, entryData)
     except Exception as err:
@@ -3042,6 +3060,8 @@ async def scheduleAll(hass, device, entry, mediaSync):
             UPDATE_INTERVAL_BATTERY, UPDATE_INTERVAL_BATTERY_DEFAULT
         )
 
+    await checkLastRecording(hass, device)
+
     if device["initialMediaScanDone"] is True:
         if device["mediaSyncScheduled"] is False:
             device["mediaSyncScheduled"] = True
@@ -3072,6 +3092,32 @@ async def scheduleAll(hass, device, entry, mediaSync):
         device["initialMediaScanRunning"] = True
         entry.async_create_background_task(
             hass, scanMedia(hass, device, entry), "findMedia"
+        )
+
+
+async def checkLastRecording(hass, device):
+    """Search for recordings newer than the last known one, for its sensor."""
+    if not device.get("lastRecordingSensorEnabled") or device.get("isRunningOnBattery"):
+        return
+    now = asyncio.get_running_loop().time()
+    # Also set when media sync or browsing lists today's recordings.
+    lastCheck = device.get("lastRecordingCheck")
+    if lastCheck is not None and now - lastCheck < LAST_RECORDING_CHECK_PERIOD:
+        return
+    device["lastRecordingCheck"] = now
+    cameraTime = int(time.time() + device["timezoneOffset"])
+    # Cameras reject searches over several days.
+    startTime = max(device.get("lastRecordingEnd", 0), cameraTime - 24 * 60 * 60)
+    try:
+        recordings = await hass.async_add_executor_job(
+            device["controller"].getRecordingsUTC,
+            startTime,
+            cameraTime,
+        )
+        updateLastRecording(device, recordings)
+    except Exception as err:
+        LOGGER.debug(
+            "Could not check the last recording of %s: %s", device["name"], err
         )
 
 
