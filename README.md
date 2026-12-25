@@ -86,7 +86,7 @@ Doorbells, Cameras (for each lens, if supported):
 - Buttons for Calibrate, Format, Manual Alarm start & stop, Moving the camera, Reboot and syncing time
 - Switch entities for Auto track, Automatic Reboot, Flip setting, LED Indicator, Lens Distortion Correction, (Rich) Notifications, Recording, Microphone Mute, Microphone Noise Cancelling, Automatically Upgrade Firmware, HDR mode, Alarm Trigger Event types, Privacy Zones, Diagnose Mode, Smart Track specific switches, Smart Dual Track specific switches, Preset Patrol Mode, Audio Recording and Privacy mode
 - Select entities for Automatic Alarm, Automatic Reboot Time, Light Frequency, Motion Detection, Night Vision, Spotlight Intensity, Alarm Type, Quick Response, Smart Dual Track Method and Move to Preset
-- Number entity for Movement Angle, Speaker Volume, Microphone Volume, Spotlight Intensity, Siren Volume, Siren Duration and Motion Detection Digital Sensitivity
+- Number entity for Movement Angle, Speaker Volume, Microphone Volume, Spotlight Intensity, Siren Volume, Siren Duration, Motion Detection Digital Sensitivity and Media Sync Period
 - Media Source for browsing and playing recordings stored on camera
 - Sensor entity that reports monitor media sync status
 - Sensor entities for Storage diagnostics and Last Automatic Reboot Time
@@ -225,6 +225,8 @@ The same **Configure media** form includes two options. **Cache thumbnails** is 
 These options do not disable thumbnails for downloaded videos, including videos downloaded for playback. Battery and solar cameras still skip startup thumbnail preloading. Changing either option reloads the camera entry and cancels active downloads.
 
 Finally, you can turn on, or off switch entity `switch.*_media_sync`.
+
+To download only the most recent recordings without deleting older ones, set `number.*_media_sync_period` to a number of hours. For example, an automation can use a short period while the camera runs on battery and `0` while it is charging. `0` (default) downloads the whole number of hours defined in `Configure media`; higher values than that have no additional effect. Skipped recordings can still be downloaded later, as long as they are on the camera. This entity never affects which recordings are deleted.
 
 **Notice:** Recordings are deleted after the number of hours you have chosen to synchronize passes, once both the actual recording time and the file modified time is older than the number of hours set.
 

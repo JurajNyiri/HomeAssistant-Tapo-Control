@@ -1,13 +1,13 @@
 import json
 from homeassistant.core import HomeAssistant
 
-from homeassistant.components.number import RestoreNumber
+from homeassistant.components.number import NumberMode, RestoreNumber
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.const import STATE_UNAVAILABLE, UnitOfTime
 
-from .const import DOMAIN, LOGGER
+from .const import DOMAIN, LOGGER, MEDIA_SYNC_PERIOD
 from .tapo.entities import TapoEntity, TapoNumberEntity
 from .utils import check_and_create, check_functionality
 
@@ -164,6 +164,10 @@ async def async_setup_entry(
                 numbers.append(tapoChimeVolume)
                 numbers.append(tapoChimeDuration)
 
+        if entry["controller"].isKLAP is False:
+            LOGGER.debug("Adding TapoMediaSyncPeriod...")
+            numbers.append(TapoMediaSyncPeriod(entry, hass, config_entry))
+
         return numbers
 
     numbers = await setupEntities(entry)
@@ -244,6 +248,43 @@ class TapoChimeDurationPlay(RestoreNumber, TapoEntity):
 
     async def async_set_native_value(self, value: float) -> None:
         self._attr_native_value = self._entry["chime_play_duration"] = value
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+
+        data = await self.async_get_last_number_data()
+
+        if data is not None and data.native_value is not None:
+            await self.async_set_native_value(data.native_value)
+
+
+class TapoMediaSyncPeriod(RestoreNumber, TapoEntity):
+    def __init__(self, entry: dict, hass: HomeAssistant, config_entry):
+        LOGGER.debug("TapoMediaSyncPeriod - init - start")
+        self._attr_native_min_value = 0
+        self._attr_native_max_value = 8760
+        self._attr_native_step = 1
+        self._attr_native_unit_of_measurement = UnitOfTime.HOURS
+        self._attr_mode = NumberMode.BOX
+        self._attr_native_value = entry[MEDIA_SYNC_PERIOD] = 0
+
+        TapoNumberEntity.__init__(
+            self,
+            "Media Sync Period",
+            entry,
+            hass,
+            config_entry,
+            "mdi:calendar-sync",
+        )
+        RestoreNumber.__init__(self)
+        LOGGER.debug("TapoMediaSyncPeriod - init - end")
+
+    @property
+    def entity_category(self):
+        return EntityCategory.CONFIG
+
+    async def async_set_native_value(self, value: float) -> None:
+        self._attr_native_value = self._entry[MEDIA_SYNC_PERIOD] = int(value)
 
     async def async_added_to_hass(self):
         await super().async_added_to_hass()

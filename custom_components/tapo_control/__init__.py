@@ -54,6 +54,7 @@ from .const import (
     MEDIA_CLEANUP_PERIOD,
     MEDIA_SYNC_COLD_STORAGE_PATH,
     MEDIA_SYNC_HOURS,
+    MEDIA_SYNC_PERIOD,
     MEDIA_SYNC_PREVIOUS_STORAGE_PATH,
     MEDIA_THUMBNAIL_CACHE,
     MEDIA_THUMBNAIL_PRELOAD,
@@ -1186,18 +1187,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             tapoController.getTimeCorrection
         )
 
+        def getMediaSyncTime(entry, device):
+            """Age limit in seconds of recordings to download, False without one."""
+            mediaSyncHours = entry.data.get(MEDIA_SYNC_HOURS)
+            if mediaSyncHours == "":
+                return False
+            mediaSyncTime = (int(mediaSyncHours) * 60 * 60) + timeCorrection
+            mediaSyncPeriod = device.get(MEDIA_SYNC_PERIOD, 0)
+            if mediaSyncPeriod > 0:
+                # mediaSync compares with utcnow().timestamp(), which is shifted by the
+                # UTC offset. Short periods would download nothing west of UTC.
+                utcShift = datetime.datetime.utcnow().timestamp() - dt.as_timestamp(
+                    dt.now()
+                )
+                # Recordings older than mediaSyncHours are deleted by the cleanup
+                mediaSyncTime = min(
+                    mediaSyncTime,
+                    (mediaSyncPeriod * 60 * 60) + timeCorrection + utcShift,
+                )
+            return mediaSyncTime
+
         # todo move to utils
         async def mediaSync(now, entry, device):
             LOGGER.debug("mediaSync")
             device["mediaSyncRanOnce"] = True
             enableMediaSync = device[ENABLE_MEDIA_SYNC]
-            mediaSyncHours = entry.data.get(MEDIA_SYNC_HOURS)
             LOGGER.debug("mediaSync - 2")
-
-            if mediaSyncHours == "":
-                mediaSyncTime = False
-            else:
-                mediaSyncTime = (int(mediaSyncHours) * 60 * 60) + timeCorrection
+            mediaSyncTime = getMediaSyncTime(entry, device)
             LOGGER.debug("mediaSync - 3")
             syncTask = device.get("mediaSyncTask")
             manualTask = device.get("manualDownloadTask")
@@ -1233,6 +1249,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                         for key in searchResult:
                             LOGGER.debug("inside for - 1")
                             enableMediaSync = device[ENABLE_MEDIA_SYNC]
+                            mediaSyncTime = getMediaSyncTime(entry, device)
                             LOGGER.debug("inside for - 2")
                             if enableMediaSync and (
                                 (mediaSyncTime is False)
