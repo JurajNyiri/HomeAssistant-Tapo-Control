@@ -1165,7 +1165,7 @@ def processDownloadStatus(
             total = status.get("total")
 
         entryData["downloadProgress"] = message
-        entryData["lastMediaSyncActivity"] = datetime.datetime.utcnow().timestamp()
+        entryData["lastMediaSyncActivity"] = time.time()
         if progress_callback is not None:
             progress_callback(message, current, total)
         hass.async_create_task(async_update_sync_sensors(hass, entry_id, entryData))
@@ -2706,7 +2706,7 @@ async def update_listener(hass, entry):
             entity._password = password
     # Ensure media sync settings (hours/enable) propagate immediately.
     if DOMAIN in hass.data and entry.entry_id in hass.data[DOMAIN]:
-        now_ts = datetime.datetime.utcnow().timestamp()
+        now_ts = time.time()
         entry_data = hass.data[DOMAIN][entry.entry_id]
         devices = [entry_data]
         if entry_data.get("isParent"):

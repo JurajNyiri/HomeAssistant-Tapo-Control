@@ -1,4 +1,4 @@
-import datetime
+import time
 from homeassistant.core import HomeAssistant
 from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.helpers.storage import Store
@@ -369,8 +369,7 @@ class TapoEnableMediaSyncSwitch(TapoSwitchEntity):
         await self._entry_storage.async_save({ENABLE_MEDIA_SYNC: True})
         self._entry[ENABLE_MEDIA_SYNC] = True
         self._attr_state = "on"
-        ts = datetime.datetime.utcnow().timestamp()
-        self._entry["lastMediaSyncActivity"] = ts
+        self._entry["lastMediaSyncActivity"] = time.time()
         self._entry["lastMediaSyncStart"] = 0
         self._entry["downloadProgress"] = "Starting"
         await async_update_sync_sensors(
@@ -383,7 +382,7 @@ class TapoEnableMediaSyncSwitch(TapoSwitchEntity):
         self._entry[ENABLE_MEDIA_SYNC] = False
         self._attr_state = "off"
         self._entry["downloadProgress"] = "Disabled"
-        self._entry["lastMediaSyncActivity"] = datetime.datetime.utcnow().timestamp()
+        self._entry["lastMediaSyncActivity"] = time.time()
         await async_update_sync_sensors(
             self._hass, self._config_entry.entry_id, self._entry
         )

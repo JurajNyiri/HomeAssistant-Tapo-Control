@@ -2,6 +2,7 @@ import datetime
 import hashlib
 import asyncio
 import re
+import time
 from pathlib import Path
 
 from homeassistant.core import HomeAssistant, callback
@@ -762,12 +763,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             ts = datetime.datetime.utcnow().timestamp()
 
             async def _check_media_sync_watchdog(device):
+                now = time.time()
                 last_activity = device.get("lastMediaSyncActivity", 0)
                 if (
                     device.get("runningMediaSync")
                     and device.get(ENABLE_MEDIA_SYNC)
                     and last_activity
-                    and ts - last_activity > MEDIA_SYNC_WATCHDOG_SECONDS
+                    and now - last_activity > MEDIA_SYNC_WATCHDOG_SECONDS
                 ):
                     task = device.get("mediaSyncTask")
                     if task is None or task.done() or task.cancelling():
@@ -779,7 +781,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                         device.get("mediaSyncStallCount", 0) + 1
                     )
                     device["downloadProgress"] = "Recovered after stall"
-                    device["lastMediaSyncActivity"] = ts
+                    device["lastMediaSyncActivity"] = now
                     hass.async_create_task(
                         async_update_sync_sensors(hass, entry.entry_id, device)
                     )
@@ -1215,7 +1217,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                 LOGGER.debug("Running media sync for " + device["name"] + "...")
                 device["runningMediaSync"] = True
                 device["mediaSyncTask"] = asyncio.current_task()
-                device["lastMediaSyncStart"] = datetime.datetime.utcnow().timestamp()
+                device["lastMediaSyncStart"] = time.time()
                 device["lastMediaSyncActivity"] = device["lastMediaSyncStart"]
                 device["downloadProgress"] = "Starting"
                 try:
@@ -1298,7 +1300,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                                     )
                                                     LOGGER.debug("getRecording -2")
                                                     device["lastMediaSyncActivity"] = (
-                                                        datetime.datetime.utcnow().timestamp()
+                                                        time.time()
                                                     )
                                                 else:
                                                     LOGGER.debug(
@@ -1319,9 +1321,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                 LOGGER.debug(
                                     f"Media sync ignoring {searchResult[key]["date"]}. Media sync: {enableMediaSync}."
                                 )
-                    device["lastMediaSyncSuccess"] = (
-                        datetime.datetime.utcnow().timestamp()
-                    )
+                    device["lastMediaSyncSuccess"] = time.time()
                 except Exception as err:
                     LOGGER.error(err)
                 finally:
