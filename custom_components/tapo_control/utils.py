@@ -1333,7 +1333,7 @@ async def getRecording(
             )
 
         # The downloader gives up without an error, so check for the file
-        if not await hass.async_add_executor_job(coldFileOnDisk, coldFilePath):
+        if not await coldFileExists(hass, coldFilePath, coldFiles, "videos"):
             raise Unresolvable(
                 "Failed to get file from cold storage: " + coldFilePath
             )
