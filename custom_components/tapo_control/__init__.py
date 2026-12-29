@@ -1,6 +1,8 @@
 import datetime
 import hashlib
 import asyncio
+import re
+from pathlib import Path
 
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.components.ffmpeg import CONF_EXTRA_ARGUMENTS
@@ -84,15 +86,16 @@ from .utils import (
     deleteDir,
     getColdDirPathForEntry,
     getConfiguredColdDirPath,
+    getDataPath,
     get_custom_stream_links,
     moveMediaStorage,
     cleanupThumbnailCache,
     getDataForController,
     getEntryStorageFile,
-    getHotDirPathForEntry,
     getIP,
     isBatteryPowered,
     mediaCleanup,
+    removeFiles,
     registerController,
     getCamData,
     isRtspStreamWorking,
@@ -112,6 +115,7 @@ from pytapo.version import PYTAPO_VERSION
 from datetime import timedelta
 
 from .utils import getColdFiles, getRecording
+from .media_source import TapoMediaView
 from .migrations.v27_onvif_unique_ids import async_migrate_onvif_unique_ids
 from .migrations.v29_onvif_duplicate_entities import (
     async_detach_duplicate_onvif_entities,
@@ -120,6 +124,7 @@ from .migrations.v29_onvif_duplicate_entities import (
 
 async def async_setup(hass: HomeAssistant, config: dict):
     """Set up the Tapo: Cameras Control component from YAML."""
+    hass.http.register_view(TapoMediaView(hass))
     transport_method = None
     if DOMAIN in config and isinstance(config[DOMAIN], dict):
         transport_method = config[DOMAIN].get(CONF_TRANSPORT_METHOD)
@@ -523,6 +528,20 @@ async def async_migrate_entry(hass, config_entry: ConfigEntry):
         await async_detach_duplicate_onvif_entities(hass, config_entry)
         hass.config_entries.async_update_entry(config_entry, version=29)
 
+    if config_entry.version == 29:
+        legacy_dir = Path(getDataPath()) / "www" / DOMAIN
+        await hass.async_add_executor_job(
+            removeFiles,
+            (
+                path
+                for folder, extension in (("videos", ".mp4"), ("thumbs", ".jpg"))
+                for path in legacy_dir.glob(f"*/{folder}/*{extension}")
+                if re.fullmatch(r"[0-9a-f]{64}", path.stem)
+                and path.parent.resolve().is_relative_to(legacy_dir.resolve())
+            ),
+        )
+        hass.config_entries.async_update_entry(config_entry, version=30)
+
     LOGGER.info("Migration to version %s successful", config_entry.version)
 
     return True
@@ -577,7 +596,6 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     LOGGER.debug("async_remove_entry")
     entry_id = entry.entry_id
     coldDirPath = getColdDirPathForEntry(hass, entry_id)
-    hotDirPath = getHotDirPathForEntry(hass, entry_id)
 
     entry_storage = Store(hass, version=1, key=getEntryStorageFile(entry))
     await entry_storage.async_remove()
@@ -589,17 +607,6 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     else:
         LOGGER.warning(
             "No cold storage path found for entity"
-            + entry_id
-            + ". Not deleting anything."
-        )
-
-    # Delete all media stored in hot storage for entity
-    if hotDirPath:
-        LOGGER.debug("Deleting hot storage files for entity " + entry_id + "...")
-        await deleteDir(hass, hotDirPath)
-    else:
-        LOGGER.warning(
-            "No hot storage path found for entity"
             + entry_id
             + ". Not deleting anything."
         )
@@ -994,7 +1001,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
             "lastFirmwareCheck": 0,
             "latestFirmwareVersion": False,
             "mediaSyncColdDir": False,
-            "mediaSyncHotDir": False,
             "mediaOptions": {
                 MEDIA_SYNC_COLD_STORAGE_PATH: entry.data.get(
                     MEDIA_SYNC_COLD_STORAGE_PATH, ""
