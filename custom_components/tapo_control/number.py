@@ -82,6 +82,14 @@ async def async_setup_entry(
                 LOGGER.debug("Adding tapoSpeakerVolume...")
                 numbers.append(tapoSpeakerVolume)
         if (
+            "speakerVolume" in entry["camData"]
+            and entry["camData"]["speakerVolume"] is not None
+            and entry["controller"].cloudPassword
+        ):
+            tapoSpeakerLeadIn = TapoSpeakerLeadIn(entry, hass, config_entry)
+            LOGGER.debug("Adding TapoSpeakerLeadIn...")
+            numbers.append(tapoSpeakerLeadIn)
+        if (
             "alarm_config" in entry["camData"]
             and entry["camData"]["alarm_config"] is not None
             and (
@@ -547,6 +555,47 @@ class TapoSpeakerVolume(TapoNumberEntity):
             self._attr_state = STATE_UNAVAILABLE
         else:
             self._attr_state = camData["speakerVolume"]
+
+
+class TapoSpeakerLeadIn(RestoreNumber, TapoEntity):
+    """HA-local speaker lead-in seconds; initial default 1, user-tunable."""
+
+    def __init__(self, entry: dict, hass: HomeAssistant, config_entry):
+        LOGGER.debug("TapoSpeakerLeadIn - init - start")
+        self._attr_native_min_value = 0.1
+        self._attr_native_max_value = 10
+        self._attr_native_step = 0.1
+        self._attr_native_unit_of_measurement = UnitOfTime.SECONDS
+        self._attr_native_value = entry["speakerLeadInSeconds"] = 1
+        self._attr_should_poll = False
+        self._hass = hass
+
+        TapoNumberEntity.__init__(
+            self,
+            "Speaker - Lead-in",
+            entry,
+            hass,
+            config_entry,
+            "mdi:timer-outline",
+        )
+        RestoreNumber.__init__(self)
+        LOGGER.debug("TapoSpeakerLeadIn - init - end")
+
+    @property
+    def entity_category(self):
+        return EntityCategory.CONFIG
+
+    async def async_set_native_value(self, value: float) -> None:
+        self._attr_native_value = self._entry["speakerLeadInSeconds"] = value
+        self.async_write_ha_state()
+
+    async def async_added_to_hass(self):
+        await super().async_added_to_hass()
+
+        data = await self.async_get_last_number_data()
+
+        if data is not None and data.native_value is not None:
+            await self.async_set_native_value(data.native_value)
 
 
 class TapoSirenVolume(TapoNumberEntity):

@@ -86,7 +86,7 @@ Doorbells, Cameras (for each lens, if supported):
 - Buttons for Calibrate, Format, Manual Alarm start & stop, Moving the camera, Reboot and syncing time
 - Switch entities for Auto track, Automatic Reboot, Flip setting, LED Indicator, Lens Distortion Correction, (Rich) Notifications, Recording, Microphone Mute, Microphone Noise Cancelling, Automatically Upgrade Firmware, HDR mode, Alarm Trigger Event types, Privacy Zones, Diagnose Mode, Smart Track specific switches, Smart Dual Track specific switches, Preset Patrol Mode, Audio Recording and Privacy mode
 - Select entities for Automatic Alarm, Automatic Reboot Time, Light Frequency, Motion Detection, Night Vision, Spotlight Intensity, Alarm Type, Quick Response, Smart Dual Track Method and Move to Preset
-- Number entity for Movement Angle, Speaker Volume, Microphone Volume, Spotlight Intensity, Siren Volume, Siren Duration and Motion Detection Digital Sensitivity
+- Number entity for Movement Angle, Speaker Volume, Speaker Lead-in, Microphone Volume, Spotlight Intensity, Siren Volume, Siren Duration and Motion Detection Digital Sensitivity
 - Media Source for browsing and playing recordings stored on camera
 - Sensor entity that reports monitor media sync status
 - Sensor entities for Storage diagnostics and Last Automatic Reboot Time
@@ -153,6 +153,8 @@ Talk requires Home Assistant 2026.11+, a camera with a speaker, and a configured
 ## Speaker playback
 
 Use the **Speaker** media player to play audio from Home Assistant's media browser, `media_player.play_media`, or `tts.speak`. Playback requires a configured **Cloud Password** and FFmpeg; native WebRTC can stay disabled. Starting two-way talk stops speaker playback.
+
+If the speaker clips the beginning of a message while waking up, increase **Speaker - Lead-in** (number entity in the device's Configuration section). It inserts a silent delay of 0.1–10 seconds before audio starts; the default is 1 second, matching previous behavior. The value is stored locally in Home Assistant and survives restarts.
 
 ```yaml
 action: media_player.play_media

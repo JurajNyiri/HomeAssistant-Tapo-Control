@@ -126,7 +126,12 @@ class TapoSpeaker(MediaPlayerEntity, TapoEntity):
 
     async def _play(self, talk, media_id):
         try:
-            await talk.play(media_id, ffmpeg=self._ffmpeg)
+            lead_in = self._entry.get("speakerLeadInSeconds", 1)
+            await talk.play(
+                media_id,
+                ffmpeg=self._ffmpeg,
+                lead_in_seconds=lead_in,
+            )
         except Exception as err:
             LOGGER.error("Camera speaker playback failed: %s", err)
         finally:
