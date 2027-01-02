@@ -472,6 +472,7 @@ class TapoMediaSource(MediaSource):
             MEDIA_VIEW_RECORDINGS_ORDER
         )
         if device["initialMediaScanDone"] is False:
+            device["mediaScanRequested"] = True
             raise Unresolvable(
                 "Initial local media scan still running, please try again later."
             )
@@ -601,6 +602,7 @@ class TapoMediaSource(MediaSource):
             MEDIA_VIEW_DAYS_ORDER
         )
         if device["initialMediaScanDone"] is False:
+            device["mediaScanRequested"] = True
             raise Unresolvable(
                 "Initial local media scan still running, please try again later."
             )
