@@ -1332,6 +1332,12 @@ async def getRecording(
                 )
             )
 
+        # The downloader gives up without an error, so check for the file
+        if not await coldFileExists(hass, coldFilePath, coldFiles, "videos"):
+            raise Unresolvable(
+                "Failed to get file from cold storage: " + coldFilePath
+            )
+
         completion_message = "Finished download"
         entryData["downloadProgress"] = completion_message
         if progress_callback is not None:
