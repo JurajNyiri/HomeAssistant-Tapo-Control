@@ -224,7 +224,7 @@ The same **Configure media** form includes two options. **Cache thumbnails** is 
 
 These options do not disable thumbnails for downloaded videos, including videos downloaded for playback. Battery and solar cameras still skip startup thumbnail preloading. Changing either option reloads the camera entry and cancels active downloads.
 
-Finally, you can turn on, or off switch entity `switch.*_media_sync`.
+Finally, you can turn on, or off switch entity `switch.*_media_sync`. The newest recordings are downloaded first.
 
 **Notice:** Recordings are deleted after the number of hours you have chosen to synchronize passes, once both the actual recording time and the file modified time is older than the number of hours set.
 

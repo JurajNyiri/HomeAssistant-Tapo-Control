@@ -1228,6 +1228,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                         tapoController.getRecordingsList
                     )
                     LOGGER.debug("getRecordingsList -2")
+                    # Newest recordings first: days here, recordings of a day below
+                    recordingsList = sorted(
+                        recordingsList,
+                        key=lambda result: [day["date"] for day in result.values()],
+                        reverse=True,
+                    )
                     coldFiles = await getColdFiles(hass, entry.entry_id)
 
                     ts = datetime.datetime.utcnow().timestamp()
@@ -1258,6 +1264,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
                                     searchResult[key]["date"],
                                 )
                                 LOGGER.debug("getRecordings -2")
+                                recordingsForDay = sorted(
+                                    recordingsForDay,
+                                    key=lambda result: [
+                                        video["startTime"] for video in result.values()
+                                    ],
+                                    reverse=True,
+                                )
                                 totalRecordingsToDownload = 0
                                 for recording in recordingsForDay:
                                     for recordingKey in recording:
