@@ -79,6 +79,7 @@ async def async_setup_entry(
 
         if entry["controller"].isKLAP is False:
             sensors.append(TapoSyncSensor(entry, hass, config_entry))
+            sensors.append(TapoLastRecordingSensor(entry, hass, config_entry))
 
         return sensors
 
@@ -389,6 +390,58 @@ class TapoSyncSensor(TapoSensorEntity):
             "last_sync_success": _fmt(device.get("lastMediaSyncSuccess", 0)),
             "stall_count": device.get("mediaSyncStallCount", 0),
             "last_progress": data.get("downloadProgress") or "Idle",
+        }
+
+
+class TapoLastRecordingSensor(TapoSensorEntity):
+    """End time of the newest recording on the camera's SD card."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+    _attr_entity_registry_enabled_default = False
+
+    def __init__(
+        self, entry: dict, hass: HomeAssistant, config_entry: ConfigEntry
+    ) -> None:
+        """Initialize the entity."""
+        TapoSensorEntity.__init__(
+            self,
+            "Last Recording",
+            entry,
+            hass,
+            config_entry,
+            "mdi:record-rec",
+            SensorDeviceClass.TIMESTAMP,
+        )
+
+    async def async_added_to_hass(self) -> None:
+        """Start checking the camera for new recordings."""
+        await super().async_added_to_hass()
+        self._entry["lastRecordingSensorEnabled"] = True
+
+    async def async_will_remove_from_hass(self) -> None:
+        """Stop checking the camera for new recordings."""
+        await super().async_will_remove_from_hass()
+        self._entry["lastRecordingSensorEnabled"] = False
+
+    async def async_update(self) -> None:
+        """Update the entity."""
+        await self._coordinator.async_request_refresh()
+
+    def updateTapo(self, camData: dict | None) -> None:
+        """Update the entity."""
+        device = self._entry
+        if "lastRecordingEnd" not in device:
+            self._attr_native_value = None
+            self._attr_extra_state_attributes = {}
+            return
+        offset = device.get("timezoneOffset", 0)
+        self._attr_native_value = dt_util.utc_from_timestamp(
+            device["lastRecordingEnd"] - offset
+        )
+        self._attr_extra_state_attributes = {
+            "start": dt_util.as_local(
+                dt_util.utc_from_timestamp(device["lastRecordingStart"] - offset)
+            ).isoformat(timespec="seconds")
         }
 
 

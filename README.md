@@ -89,7 +89,7 @@ Doorbells, Cameras (for each lens, if supported):
 - Number entity for Movement Angle, Speaker Volume, Microphone Volume, Spotlight Intensity, Siren Volume, Siren Duration and Motion Detection Digital Sensitivity
 - Media Source for browsing and playing recordings stored on camera
 - Sensor entity that reports monitor media sync status
-- Sensor entities for Storage diagnostics and Last Automatic Reboot Time
+- Sensor entities for Storage diagnostics, Last Automatic Reboot Time and Last Recording (disabled by default; checks the SD card every 30 minutes on mains-powered cameras)
 
 Chimes:
 - Number entity for Chime Duration, Chime Volume, Chime Play Duration and Chime Play Volume
