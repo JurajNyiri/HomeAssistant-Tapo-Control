@@ -397,7 +397,9 @@ class TapoCamEntity(Camera):
         self.stream_options[CONF_RTSP_TRANSPORT] = config_entry.data.get(
             CONF_RTSP_TRANSPORT
         )
-        self.stream_options["use_wallclock_as_timestamps"] = True
+        # Direct streams reach HA through a pipe, in bursts: arrival times would
+        # bunch the frames together, so keep the timestamps of the camera.
+        self.stream_options["use_wallclock_as_timestamps"] = not directStream
         self._controller = entry["controller"]
         self._coordinator = entry["coordinator"]
         self._entry = entry
